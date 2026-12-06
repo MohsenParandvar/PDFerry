@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from pdftranslator.config import ExtractionConfig
-from pdftranslator.extraction.pipeline import extract_and_store
-from pdftranslator.models import Document
+from pdferry.config import ExtractionConfig
+from pdferry.extraction.pipeline import extract_and_store
+from pdferry.models import Document
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "benchmarks"
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pdftranslator.config import apply_env_overrides, load_settings
+from pdferry.config import apply_env_overrides, load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,16 +26,16 @@ def test_defaults_load() -> None:
 
 
 def test_env_override_nested() -> None:
-    s = load_settings(environ={"PDFTRANSLATOR_LLM__PROVIDERS__QWEN__MODEL": "qwen-max"})
+    s = load_settings(environ={"PDFERRY_LLM__PROVIDERS__QWEN__MODEL": "qwen-max"})
     assert s.llm.providers["qwen"].model == "qwen-max"
 
 
 def test_env_override_language_and_digits() -> None:
     s = load_settings(
         environ={
-            "PDFTRANSLATOR_LANGUAGES__TARGET": "French",
-            "PDFTRANSLATOR_LANGUAGES__TARGET_CODE": "fr",
-            "PDFTRANSLATOR_OUTPUT__DIGIT_POLICY": "persian",
+            "PDFERRY_LANGUAGES__TARGET": "French",
+            "PDFERRY_LANGUAGES__TARGET_CODE": "fr",
+            "PDFERRY_OUTPUT__DIGIT_POLICY": "persian",
         }
     )
     assert s.languages.target == "French"
@@ -44,9 +44,9 @@ def test_env_override_language_and_digits() -> None:
 
 
 def test_env_scalar_coercion() -> None:
-    out = apply_env_overrides({}, {"PDFTRANSLATOR_CHUNKING__TARGET_TOKENS": "2000"})
+    out = apply_env_overrides({}, {"PDFERRY_CHUNKING__TARGET_TOKENS": "2000"})
     assert out["chunking"]["target_tokens"] == 2000
-    out = apply_env_overrides({}, {"PDFTRANSLATOR_PRESCAN__REQUIRE_GLOSSARY_APPROVAL": "false"})
+    out = apply_env_overrides({}, {"PDFERRY_PRESCAN__REQUIRE_GLOSSARY_APPROVAL": "false"})
     assert out["prescan"]["require_glossary_approval"] is False
 
 
@@ -54,7 +54,7 @@ def test_api_key_only_from_environment(monkeypatch) -> None:  # type: ignore[no-
     s = load_settings(environ={})
     profile = s.llm.providers["qwen"]
     assert profile.resolve_api_key() is None or True
-    monkeypatch.setenv("PDFTRANSLATOR_QWEN_API_KEY", "secret-xyz")
+    monkeypatch.setenv("PDFERRY_QWEN_API_KEY", "secret-xyz")
     assert profile.resolve_api_key() == "secret-xyz"
     # And it is not serialized back out of config defaults.
     raw = (REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8")
@@ -63,7 +63,7 @@ def test_api_key_only_from_environment(monkeypatch) -> None:  # type: ignore[no-
 
 def test_no_hardcoded_endpoint_in_code() -> None:
     """The default base_url lives in config, not in Python source."""
-    src = (REPO_ROOT / "src" / "pdftranslator").rglob("*.py")
+    src = (REPO_ROOT / "src" / "pdferry").rglob("*.py")
     for py in src:
         text = py.read_text(encoding="utf-8")
         assert "dashscope.aliyuncs.com" not in text

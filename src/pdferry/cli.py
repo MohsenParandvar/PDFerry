@@ -16,7 +16,7 @@ from .config import Settings, load_settings
 from .logging_setup import setup_logging
 
 app = typer.Typer(
-    name="pdftranslator",
+    name="pdferry",
     help="AI-powered PDF translation pipeline (default English -> Persian, RTL-aware).",
     no_args_is_help=True,
     add_completion=False,
@@ -66,7 +66,7 @@ def _document_dir(pdf: Path) -> tuple[str, Path]:
 def version() -> None:
     """Show version and active configuration summary."""
     s = settings()
-    typer.echo("pdftranslator 0.1.0 (Phase 1: analysis + extraction)")
+    typer.echo("pdferry 0.1.0 (Phase 1: analysis + extraction)")
     typer.echo(f"languages: {s.languages.source} -> {s.languages.target}")
     provider = s.llm.active_provider()
     typer.echo(f"llm provider: {s.llm.active} kind={provider.kind} model={provider.model}")

@@ -8,7 +8,7 @@ Drop **your own** benchmark PDFs here (licensed or public-domain):
 
 Roadmap §14 targets: simple digital PDF; scanned book (poor + good quality);
 complex PDF with tables/images/formulas/two columns. Cut 10-page samples with
-`pdftranslator` or PyMuPDF.
+`pdferry` or PyMuPDF.
 
 Public-domain suggestions (if you have none): Project Gutenberg public-domain books
 (note: Gutenberg does not always ship PDF; convert text -> PDF yourself, or use a

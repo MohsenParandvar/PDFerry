@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pdftranslator.analyzer import analyze_pdf
+from pdferry.analyzer import analyze_pdf
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "benchmarks"
 

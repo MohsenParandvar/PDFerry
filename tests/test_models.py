@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from pdftranslator.models import (
+from pdferry.models import (
     BBox,
     Document,
     DocumentMetadata,

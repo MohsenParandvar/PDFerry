@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pdftranslator.extraction.pymupdf_extractor import PyMuPDFExtractor
-from pdftranslator.models import ElementType
+from pdferry.extraction.pymupdf_extractor import PyMuPDFExtractor
+from pdferry.models import ElementType
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "benchmarks"
 

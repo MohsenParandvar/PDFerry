@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pdftranslator.extraction.cleanup import (
+from pdferry.extraction.cleanup import (
     detect_footnotes,
     detect_references,
     fix_hyphenation,
@@ -11,7 +11,7 @@ from pdftranslator.extraction.cleanup import (
     order_reading_order,
     remove_repeated_headers_footers,
 )
-from pdftranslator.models import BBox, Element, ElementType
+from pdferry.models import BBox, Element, ElementType
 
 
 def _el(

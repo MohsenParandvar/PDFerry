@@ -7,8 +7,8 @@ the reply. This is a smoke check, not the Phase-3 translation engine.
 
 Usage:
     python scripts/verify_llm_call.py [--provider qwen] [--prompt "..."]
-Env (see .env.example): PDFTRANSLATOR_LLM__PROVIDERS__QWEN__BASE_URL, _MODEL,
-    PDFTRANSLATOR_QWEN_API_KEY / DASHSCOPE_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY
+Env (see .env.example): PDFERRY_LLM__PROVIDERS__QWEN__BASE_URL, _MODEL,
+    PDFERRY_QWEN_API_KEY / DASHSCOPE_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY
 
 Exit 0 on a successful round-trip; non-zero otherwise.
 """
@@ -20,7 +20,7 @@ import sys
 
 import httpx
 
-from pdftranslator.config import load_settings
+from pdferry.config import load_settings
 
 
 def main() -> int:

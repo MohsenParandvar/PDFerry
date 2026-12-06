@@ -3,13 +3,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "pdftranslator"
+name = "PDFerry"
 version = "0.1.0"
 description = "AI-powered PDF translation pipeline (default English -> Persian, RTL-aware)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "pdftranslator contributors" }]
+authors = [{ name = "pdferry contributors" }]
 dependencies = [
     "pydantic>=2.6",
     "pydantic-settings>=2.3",
@@ -18,6 +18,7 @@ dependencies = [
     "typer>=0.12",
     "httpx>=0.27",
     "tenacity>=8.2",
+    "rapidocr_onnxruntime>=1.3",   # OCR for scanned pages (CPU, bundled ONNX models); PaddleOCR optional extra
 ]
 
 [project.optional-dependencies]
@@ -45,10 +46,10 @@ dev = [
 ]
 
 [project.scripts]
-pdftranslator = "pdftranslator.cli:app"
+pdferry = "pdferry.cli:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/pdftranslator"]
+packages = ["src/pdferry"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

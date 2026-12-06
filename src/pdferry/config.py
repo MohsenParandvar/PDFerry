@@ -4,8 +4,8 @@ Rules:
 - No hard-coded secrets, paths, models, or endpoints in code. Everything comes from
   the YAML config file (repo-root `config/default.yaml`) or environment variables.
 - Secrets are read ONLY from environment variables, never from the YAML file.
-- Env prefix: ``PDFTRANSLATOR_``. Nested keys use ``__`` as delimiter, e.g.
-  ``PDFTRANSLATOR_LLM__PROVIDERS__QWEN__MODEL=qwen-max``. Values that look like
+- Env prefix: ``PDFERRY_``. Nested keys use ``__`` as delimiter, e.g.
+  ``PDFERRY_LLM__PROVIDERS__QWEN__MODEL=qwen-max``. Values that look like
   JSON are parsed as JSON; ``null``/``true``/``false``/numbers are coerced.
 """
 
@@ -19,13 +19,13 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
-ENV_PREFIX = "PDFTRANSLATOR_"
+ENV_PREFIX = "PDFERRY_"
 ENV_NESTED_DELIMITER = "__"
 
 # Name of the YAML file inside config/.
 DEFAULT_CONFIG_FILENAME = "default.yaml"
 
-REPO_ROOT = Path(__file__).resolve().parents[2]  # src/pdftranslator/config.py -> repo root
+REPO_ROOT = Path(__file__).resolve().parents[2]  # src/pdferry/config.py -> repo root
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / DEFAULT_CONFIG_FILENAME
 
 
@@ -43,7 +43,7 @@ def _default_config_path() -> Path:
 
 
 class AppConfig(BaseModel):
-    name: str = "pdftranslator"
+    name: str = "pdferry"
     data_dir: str = "data"
     logs_dir: str = "logs"
     log_level: str = "INFO"
@@ -197,7 +197,7 @@ def _set_nested(data: dict[str, Any], path: list[str], value: Any) -> None:
 
 
 def apply_env_overrides(data: dict[str, Any], environ: dict[str, str] | None = None) -> dict[str, Any]:
-    """Apply ``PDFTRANSLATOR_*`` environment variables onto a nested config dict."""
+    """Apply ``PDFERRY_*`` environment variables onto a nested config dict."""
     env = os.environ if environ is None else environ
     result = json.loads(json.dumps(data))  # deep copy
     # Stable ordering: shorter paths first so nested explicit keys win over broader ones.

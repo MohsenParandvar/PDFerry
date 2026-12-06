@@ -6,18 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from pdftranslator.config import ExtractionConfig
-from pdftranslator.extraction.docling_extractor import DoclingExtractor
-from pdftranslator.extraction.errors import ExtractorUnavailable
-from pdftranslator.extraction.router import build_extractor, extract_document
-from pdftranslator.extraction.store import (
+from pdferry.config import ExtractionConfig
+from pdferry.extraction.docling_extractor import DoclingExtractor
+from pdferry.extraction.errors import ExtractorUnavailable
+from pdferry.extraction.router import build_extractor, extract_document
+from pdferry.extraction.store import (
     ImmutableExtractionError,
     canonical_document_json,
     extraction_hash,
     read_elements,
     write_elements_immutable,
 )
-from pdftranslator.models import Document, DocumentMetadata, Element, ElementType, Page
+from pdferry.models import Document, DocumentMetadata, Element, ElementType, Page
 
 SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "benchmarks"
 

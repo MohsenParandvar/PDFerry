@@ -1,12 +1,12 @@
-# pdftranslator default configuration.
+# pdferry default configuration.
 # Secrets NEVER live here. API keys are read from environment variables (see .env.example).
 # Every value can be overridden with an environment variable:
-#   PDFTRANSLATOR_<SECTION>__<KEY>=value        e.g. PDFTRANSLATOR_LLM__MODEL=qwen-max
+#   PDFERRY_<SECTION>__<KEY>=value        e.g. PDFERRY_LLM__MODEL=qwen-max
 # Nested lists/dicts can be overridden with JSON values.
 # Relative paths are resolved against the repository root (the directory containing config/).
 
 app:
-  name: pdftranslator
+  name: pdferry
   data_dir: data            # per-document outputs (elements.json, prescan.json, chunks, logs, db)
   logs_dir: logs            # structured per-document log files live here
   log_level: INFO
@@ -37,7 +37,7 @@ llm:
       kind: openai-compatible
       base_url: http://127.0.0.1:11434/v1   # local Ollama default; override via env
       model: qwen2.5:3b                      # model name; override via env (verified locally)
-      api_key_env: PDFTRANSLATOR_QWEN_API_KEY
+      api_key_env: PDFERRY_QWEN_API_KEY
       api_key_fallback_env: [DASHSCOPE_API_KEY, OPENROUTER_API_KEY, QWEN_API_KEY, OPENAI_API_KEY]
       api_key_optional: true                 # local servers often need no key
       input_price_per_1m: 0.0                # USD per 1M input tokens; set for cost estimate
@@ -48,7 +48,7 @@ llm:
       kind: openai-compatible
       base_url: http://127.0.0.1:11434/v1
       model: llama3.1:8b
-      api_key_env: PDFTRANSLATOR_SECONDARY_API_KEY
+      api_key_env: PDFERRY_SECONDARY_API_KEY
       api_key_fallback_env: [OPENAI_API_KEY]
       api_key_optional: true
       input_price_per_1m: 0.0
@@ -66,7 +66,7 @@ chunking:
 prescan:
   max_glossary_candidates: 200
   require_glossary_approval: true   # translation waits for glossary approval unless skipped
-  approval_file: glossary.approved  # marker written by `pdftranslator prescan --approve`
+  approval_file: glossary.approved  # marker written by `pdferry prescan --approve`
   skip_glossary_approval_flag: false
 
 # --- Extraction ---
@@ -80,7 +80,7 @@ extraction:
   figures_dir: figures      # per-document subdir for extracted images
   vlm_base_url: http://127.0.0.1:11434/v1
   vlm_model: qwen-vl-plus
-  vlm_api_key_env: PDFTRANSLATOR_QWEN_API_KEY
+  vlm_api_key_env: PDFERRY_QWEN_API_KEY
 
 # --- Output / reconstruction ---
 output:

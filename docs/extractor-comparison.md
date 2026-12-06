@@ -40,4 +40,4 @@ structured JSON + structured tables + figures**. **Marker** is a strong second
 All sit behind the `Extractor` interface; choice is config (`extraction.extractor`),
 not hard-coded. **What to change to measure Docling/MinerU properly:** install
 `docling` / `magic-pdf`, provide `HF_TOKEN`, allow egress to huggingface.co, then run
-`pdftranslator extract <complex.pdf> --extractor docling` and compare `elements.json`.
+`pdferry extract <complex.pdf> --extractor docling` and compare `elements.json`.
