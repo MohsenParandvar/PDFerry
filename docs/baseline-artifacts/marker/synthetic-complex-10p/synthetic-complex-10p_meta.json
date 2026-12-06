@@ -1,0 +1,525 @@
+{
+  "table_of_contents": [
+    {
+      "title": "A machine for sharing",
+      "heading_level": 2,
+      "page_id": 0,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.47500000000001
+        ],
+        [
+          205.9875,
+          53.47500000000001
+        ],
+        [
+          205.9875,
+          66.93750000000001
+        ],
+        [
+          47.32500000000001,
+          66.93750000000001
+        ]
+      ]
+    },
+    {
+      "title": "The arithmetic of one copy",
+      "heading_level": 2,
+      "page_id": 1,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.47500000000001
+        ],
+        [
+          240.56250000000003,
+          53.47500000000001
+        ],
+        [
+          240.56250000000003,
+          67.0875
+        ],
+        [
+          47.32500000000001,
+          67.0875
+        ]
+      ]
+    },
+    {
+      "title": "What cities learned",
+      "heading_level": 2,
+      "page_id": 2,
+      "polygon": [
+        [
+          47.775000000000006,
+          53.55000000000001
+        ],
+        [
+          184.20000000000002,
+          53.55000000000001
+        ],
+        [
+          184.20000000000002,
+          64.16250000000001
+        ],
+        [
+          47.775000000000006,
+          64.16250000000001
+        ]
+      ]
+    },
+    {
+      "title": "The same shape in software",
+      "heading_level": 2,
+      "page_id": 3,
+      "polygon": [
+        [
+          47.362500000000004,
+          53.40000000000001
+        ],
+        [
+          248.77500000000003,
+          53.40000000000001
+        ],
+        [
+          248.77500000000003,
+          66.75000000000001
+        ],
+        [
+          47.362500000000004,
+          66.75000000000001
+        ]
+      ]
+    },
+    {
+      "title": "Translation as sharing",
+      "heading_level": 2,
+      "page_id": 4,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.47500000000001
+        ],
+        [
+          207.63750000000005,
+          53.47500000000001
+        ],
+        [
+          207.63750000000005,
+          66.86250000000001
+        ],
+        [
+          47.32500000000001,
+          66.86250000000001
+        ]
+      ]
+    },
+    {
+      "title": "Machines enter the work",
+      "heading_level": 2,
+      "page_id": 5,
+      "polygon": [
+        [
+          48.67500000000001,
+          53.55000000000001
+        ],
+        [
+          222.75000000000003,
+          53.55000000000001
+        ],
+        [
+          222.75000000000003,
+          64.50000000000001
+        ],
+        [
+          48.67500000000001,
+          64.50000000000001
+        ]
+      ]
+    },
+    {
+      "title": "Why structure matters",
+      "heading_level": 2,
+      "page_id": 6,
+      "polygon": [
+        [
+          47.400000000000006,
+          53.85000000000001
+        ],
+        [
+          207.56250000000003,
+          53.85000000000001
+        ],
+        [
+          207.56250000000003,
+          66.78750000000001
+        ],
+        [
+          47.400000000000006,
+          66.78750000000001
+        ]
+      ]
+    },
+    {
+      "title": "Nothing is free",
+      "heading_level": 2,
+      "page_id": 7,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.5125
+        ],
+        [
+          153.37500000000003,
+          53.5125
+        ],
+        [
+          153.37500000000003,
+          67.0125
+        ],
+        [
+          47.32500000000001,
+          67.0125
+        ]
+      ]
+    },
+    {
+      "title": "A machine for sharing",
+      "heading_level": 2,
+      "page_id": 8,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.47500000000001
+        ],
+        [
+          205.9875,
+          53.47500000000001
+        ],
+        [
+          205.9875,
+          66.93750000000001
+        ],
+        [
+          47.32500000000001,
+          66.93750000000001
+        ]
+      ]
+    },
+    {
+      "title": "The arithmetic of one copy",
+      "heading_level": 2,
+      "page_id": 9,
+      "polygon": [
+        [
+          47.32500000000001,
+          53.47500000000001
+        ],
+        [
+          240.56250000000003,
+          53.47500000000001
+        ],
+        [
+          240.56250000000003,
+          67.0875
+        ],
+        [
+          47.32500000000001,
+          67.0875
+        ]
+      ]
+    }
+  ],
+  "page_stats": [
+    {
+      "page_id": 0,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          2
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 1,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Text",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 2,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          3
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Table",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 3,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Text",
+          1
+        ],
+        [
+          "Caption",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 4,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          2
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Caption",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 5,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          2
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Table",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 6,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          2
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 7,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Text",
+          1
+        ],
+        [
+          "Caption",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 8,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "Text",
+          3
+        ],
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Table",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    },
+    {
+      "page_id": 9,
+      "text_extraction_method": "pdftext",
+      "block_counts": [
+        [
+          "SectionHeader",
+          1
+        ],
+        [
+          "Text",
+          1
+        ],
+        [
+          "Caption",
+          1
+        ],
+        [
+          "PageFooter",
+          1
+        ]
+      ],
+      "block_metadata": {
+        "llm_request_count": 0,
+        "llm_error_count": 0,
+        "llm_tokens_used": 0,
+        "previous_text": "",
+        "previous_type": "",
+        "previous_order": 0
+      }
+    }
+  ],
+  "debug_data_path": "debug_data/synthetic-complex-10p"
+}

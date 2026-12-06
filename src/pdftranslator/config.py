@@ -132,8 +132,8 @@ class ExtractionConfig(BaseModel):
     fix_hyphenation: bool = True
     figures_dir: str = "figures"
     # No hard-coded endpoint/model; values come from config/default.yaml or env.
-    vlm_base_url: str
-    vlm_model: str
+    vlm_base_url: str | None = None
+    vlm_model: str | None = None
     vlm_api_key_env: str | None = None
 
 

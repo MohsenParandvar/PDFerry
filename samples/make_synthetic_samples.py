@@ -138,12 +138,11 @@ def _two_column(page: fitz.Page, text_left: str, text_right: str, y0: float) -> 
 def _draw_table(page: fitz.Page, x0: float, y0: float, rows: list[list[str]]) -> None:
     col_w = 90.0
     row_h = 18.0
-    len(rows[0])
     for r, row in enumerate(rows):
         for c, cell in enumerate(row):
             rect = fitz.Rect(x0 + c * col_w, y0 + r * row_h, x0 + (c + 1) * col_w, y0 + (r + 1) * row_h)
             page.draw_rect(rect, color=(0, 0, 0), width=0.6)
-            page.insert_textbox(rect + (3, 3, -3, -3), cell, fontsize=8.5, fontname="helv")  # noqa: RUF005
+            page.insert_text((rect.x0 + 3, rect.y0 + 12), cell, fontsize=8.5, fontname="helv")
 
 
 def make_complex(path: Path, pages: int = 12) -> None:

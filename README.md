@@ -6,7 +6,7 @@ style, cost estimate), translates with LLMs (Qwen first, provider-independent),
 validates every chunk, and generates a readable translated PDF with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
-**Phase 0 status:** repository scaffolding, config, logging, samples, baseline. See `TODO.md` at repo root / task list and `docs/`.
+**Phase 1 status:** analysis + immutable structured extraction. See `TODO.md` and `docs/`.
 
 ## Requirements
 
@@ -48,8 +48,10 @@ cp .env.example .env   # fill in your keys; never commit .env
 MVP commands (Phase 0 scaffold; implemented per phase in `TODO.md`):
 
 ```bash
-pdftranslator analyze   <pdf> ...
-pdftranslator extract   <pdf> ...
+pdftranslator analyze   <pdf>                 # metadata + per-page type detection -> analysis.json
+pdftranslator extract   <pdf>                 # immutable elements.json + extraction_quality_report.json
+pdftranslator extract   <pdf> --extractor pymupdf   # override extractor (docling|pymupdf|paddleocr|vlm|rapidocr)
+pdftranslator extract   <pdf> --force         # new versioned file if immutable output exists and differs
 pdftranslator prescan   <pdf> ...
 pdftranslator translate <pdf> ...
 pdftranslator validate  ...
