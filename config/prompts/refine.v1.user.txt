@@ -1,0 +1,5 @@
+Source ({source_language}):
+{source_text}
+
+Draft ({target_language}):
+{draft}

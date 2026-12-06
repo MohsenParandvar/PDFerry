@@ -100,6 +100,7 @@ class LLMConfig(BaseModel):
     backoff_base_seconds: float = 1.0
     backoff_max_seconds: float = 30.0
     json_mode: bool = True
+    two_pass_refine: bool = False  # optional two-pass refine mode (roadmap 8.4)
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
     def active_provider(self, name: str | None = None) -> ProviderProfile:

@@ -101,3 +101,27 @@ Short ADRs: decision, reason, alternatives. Append new ones; don't rewrite histo
 - **Root directory NOT renamed** (per instruction): repo still `pdf-translator/`. Suggest `mv pdf-translator pdferry`. (Physical dir name is not a leftover of the old package name; we didn't rename it.)
 - **No data migration:** existing `elements.json` (frozen schema; unchanged keys) remain valid; we did NOT edit generated data. Stored `source_path`/`image_path` may reference the physical repo dir `pdf-translator`/output dir; harmless. Generated `logs/*.jsonl` may contain historical logger name `pdftranslator`; regenerated on next run. **Compatibility note:** previously-set `PDFTRANSLATOR_*` environment variables must be renamed to `PDFERRY_*`; nothing else changes.
 - **Added dependency:** `rapidocr_onnxruntime` to core (reason: working CPU OCR for scanned pages; previously ad-hoc-installed; rename-sync would otherwise drop it).
+
+## ADR-0020 Phase 2 pre-scan + chunking on pdferry (post-rename)
+- **Decision:** pre-scan reads immutable `elements.json` (Phase 1) read-only; outputs `prescan.json`, `glossary.yaml`+`glossary.csv`, `style_guide.md`, `chunks.json`, `placeholders.json`, separate from elements. No extraction mutation.
+- **Token counting:** target-model tokenizer if available (`tiktoken`, then local `tokenizers` file); **none in sandbox → documented approximation** `approx-chars4` (`min(word+punct, ceil(chars/4))`, ≥1), recorded; NOT claimed exact. (No new heavy dep.)
+- **Cost:** pricing from `llm.providers.*` config; output `null` if unknown; **not invented**; estimate-only note; prescan LLM not silently added; `cost_known`.
+- **Glossary candidates:** LLM + regex/frequency/capitalization + acronym; optional spaCy/KeyBERT hooks; **spaCy/KeyBERT not installed**; `llm_used` recorded; human review is the approval gate. Proposed Persian targets NOT guaranteed (small `qwen2.5:3b`); degenerate `...` outputs filtered; `approved` + version.
+- **Glossary approval gate:** `require_glossary_approval`; `--approve` marker `glossary.approved`; `--skip-glossary-approval` explicit; translation must not start otherwise (Phase 3 will check).
+- **LLM:** `pdferry.llm.OpenAICompatibleChat` (httpx + tenacity backoff, json mode, robust parse, `LLMUnavailable`); provider/env; **degrade + record `llm_used=false`, never silent**; no provider-specific core. NOT the Phase-3 `TranslationProvider` translation engine. Local Ollama `qwen2.5:3b` used here.
+- **Chunking:** chapter→section→para→sentence; target 1000-2000 (config 1500/2000); never split inside para/list/table unless too big; non-prose→reversible placeholders; deterministic `chunk_id`; page refs; preceding-context; kind.
+- **Non-prose:** tables NOT sent as prose (placeholder; cell-by-cell P3); formula/code/figure placeholder; reference marked non-translatable; nothing translated in P2.
+
+## ADR-0021 Phase 3 translation engine + early RTL spike
+- **`TranslationProvider`.** impl `OpenAICompatibleTranslationProvider` (DashScope/OpenRouter/vLLM/Ollama via `base_url`); reuses `pdferry.llm.OpenAICompatibleChat`; provider/model/endpoint/key env; `kind`; no provider-specific core. `TranslationProviderError`; provider-level retry+backoff; `failed` recorded. JSON `{"chunk_id","translation"}` + robust parse + raw fallback (content validation = P4).
+- **Second non-Qwen.** `llm.providers.secondary` + `scripts/compare_models.py`. Not runnable in this sandbox (no key; non-Qwen not pulled; network); honest.
+- **Versioned prompts.** `config/prompts/translate.v1.{system,user}.txt`, `refine.v1.*`, `table_cell.v1.*`; `prompt_version`; placeholder rules; low temp; JSON output. Prompt builder (lang pair, style, glossary subset, chapter summary, read-only prev context).
+- **Glossary.** inject only `matching` terms; `glossary_version`; **approval gate enforced** (`GlossaryNotApproved` unless `--skip-glossary-approval`; checks `glossary.approved` + marker).
+- **TM + cache.** TM exact-match normalized hash; response cache key `source + prompt_version + glossary_version + model + prompt_hash`; persistent. `source_hash` = `sha256(source + prompt_version + glossary_version)`.
+- **Tables.** cell-by-cell; never prose; numeric/empty unchanged; structure; original immutable; translated table output.
+- **Operational.** concurrency + rate limit + backoff + retry limit; checkpoint after each; **resume = don't redo finished** (`is_finished`); idempotent; versioned append-only SQLite (`TranslationStatus`); token/cost/latency; **quality/cost report `translation_report.json`**; **OCR vs translation error counters separate**.
+- **Two-pass refine** optional.
+- **CLI `translate`,`status`.**
+- **Early RTL spike (P3).** `reconstruction/rtl_spike.py`; HTML `dir=rtl lang=fa`; WeasyPrint; Persian font + system fallback; digit policy latin|persian; placeholder restoration; **rough Persian PDF produced from 10-page sample** (real output; NOT final; polished P5). **WeasyPrint added to core** (reason; needs system pango/cairo; installed + verified rendering Persian). **No Vazirmatn font available** (HF blocked; not bundled) → system DejaVu/FreeSans fallback; `output.font_family`/`font_path`.
+- **NOT P4:** content validation + LLM reviewer + `needs_review` auto-retry escalation + fault injection are Phase 4. `needs_review` status exists; not auto-set in P3.
+- **`pdferry` rename** carried through.

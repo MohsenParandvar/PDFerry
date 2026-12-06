@@ -6,7 +6,7 @@ style, cost estimate), translates with LLMs (Qwen first, provider-independent),
 validates every chunk, and generates a readable translated PDF with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
-**Phase 1 status:** analysis + immutable structured extraction. See `TODO.md` and `docs/`.
+**Phase 3 status:** translation engine + early RTL spike. See `TODO.md` and `docs/`.
 
 ## Requirements
 
@@ -52,8 +52,14 @@ pdferry analyze   <pdf>                 # metadata + per-page type detection -> 
 pdferry extract   <pdf>                 # immutable elements.json + extraction_quality_report.json
 pdferry extract   <pdf> --extractor pymupdf   # override extractor (docling|pymupdf|paddleocr|vlm|rapidocr)
 pdferry extract   <pdf> --force         # new versioned file if immutable output exists and differs
-pdferry prescan   <pdf> ...
-pdferry translate <pdf> ...
+pdferry prescan   <pdf>                 # Phase 2: stats+token+cost, glossary, summaries, style; chunks
+pdferry prescan   <pdf> --approve        # approve generated glossary (writes marker); translation waits for this
+pdferry prescan   <pdf> --skip-glossary-approval --no-llm [--provider NAME] [--extractor NAME] [--json]
+pdferry translate <pdf>                 # Phase 3: provider-independent, glossary, TM, cache, checkpoint+resume
+pdferry translate <pdf> --provider secondary --two-pass-refine --skip-glossary-approval [--json]
+pdferry status    <pdf>                 # per-chunk status + totals from SQLite
+python scripts/compare_models.py <pdf>  # Qwen vs second (non-Qwen) provider
+python scripts/rtl_spike.py <data/<doc>> --out out.pdf [--digits latin|persian]   # early RTL spike
 pdferry validate  ...
 pdferry build     ...
 pdferry run-all   <pdf> ...

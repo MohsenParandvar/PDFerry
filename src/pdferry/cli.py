@@ -7,13 +7,14 @@ Phase 0 scaffolds; Phase 1 implements `analyze` + `extract`. Later phases implem
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import typer
 
 from .config import Settings, load_settings
 from .logging_setup import setup_logging
+from .storage.ids import document_id_for
+from .storage.ids import sha256_file as _sha256
 
 app = typer.Typer(
     name="pdferry",
@@ -22,35 +23,15 @@ app = typer.Typer(
     add_completion=False,
 )
 
-_settings: Settings | None = None
-
 
 def settings() -> Settings:
-    global _settings
-    if _settings is None:
-        _settings = load_settings()
-    return _settings
+    # load fresh each call; env overrides are read per invocation (testable, no stale cache)
+    return load_settings()
 
 
 def _not_implemented(command: str, phase: int) -> None:
     typer.echo(f"command '{command}' is not implemented yet; it lands in Phase {phase} (see TODO.md).")
     raise typer.Exit(code=2)
-
-
-def document_id_for(pdf: Path, sha256: str | None = None) -> str:
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", pdf.stem).strip("_") or "doc"
-    short = (sha256 or _sha256(Path(pdf)))[:12]
-    return f"doc_{stem}_{short}"
-
-
-def _sha256(path: Path) -> str:
-    import hashlib
-
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _document_dir(pdf: Path) -> tuple[str, Path]:
@@ -161,17 +142,126 @@ def extract(
 
 
 @app.command()
-def prescan(pdf: str) -> None:
-    """Pre-scan: glossary, summaries, style guide, cost estimate; pause for approval. (Phase 2)"""
-    setup_logging(settings())
-    _not_implemented("prescan", 2)
+def prescan(
+    pdf: str,
+    approve: bool = typer.Option(
+        False, "--approve", help="approve the generated glossary (writes approval marker)."
+    ),
+    skip_glossary_approval: bool = typer.Option(
+        False, "--skip-glossary-approval", help="explicitly skip glossary approval gate."
+    ),
+    no_llm: bool = typer.Option(
+        False, "--no-llm", help="do not call an LLM; use heuristics only (recorded)."
+    ),
+    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    extractor: str = typer.Option(
+        None, "--extractor", help="override extractor if elements.json must be built."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Pre-scan: stats+token+cost, glossary, summaries, style; pause for glossary approval. (Phase 2)"""
+    from .prescan_apply import run_prescan_for_pdf
+
+    cfg = settings()
+    s = setup_logging(cfg)
+    result = run_prescan_for_pdf(
+        pdf=Path(pdf),
+        settings=cfg,
+        extractor=extractor,
+        use_llm=not no_llm,
+        provider_name=provider,
+        approve=approve,
+        skip_glossary_approval=skip_glossary_approval,
+    )
+    s.info(
+        "prescan",
+        extra={
+            "document_id": result["document_id"],
+            "glossary_approved": result["glossary_approved"],
+            "chunks": result["chunk_count"],
+            "llm_used": result["llm_used"],
+        },
+    )
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        for k in (
+            "document_id",
+            "output_dir",
+            "prescan_path",
+            "glossary_path",
+            "style_path",
+            "chunks_path",
+            "token_counter",
+            "source_tokens",
+            "estimated_output_tokens",
+            "estimated_cost_usd",
+            "cost_known",
+            "chapters",
+            "chunk_count",
+            "llm_used",
+            "glossary_approved",
+            "glossary_approval_required",
+        ):
+            typer.echo(f"{k}: {result.get(k)}")
+        typer.echo(result["message"])
 
 
 @app.command()
-def translate(pdf: str) -> None:
-    """Translate semantic chunks with validation and checkpointing. (Phase 3)"""
-    setup_logging(settings())
-    _not_implemented("translate", 3)
+def translate(
+    pdf: str,
+    provider: str = typer.Option(
+        None, "--provider", help="LLM provider profile (default llm.active; e.g. qwen|secondary)."
+    ),
+    skip_glossary_approval: bool = typer.Option(
+        False, "--skip-glossary-approval", help="explicitly bypass glossary approval gate."
+    ),
+    two_pass_refine: bool = typer.Option(False, "--two-pass-refine", help="optional two-pass refine mode."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
+    from .translation_apply import translate_for_pdf
+
+    cfg = settings()
+    s = setup_logging(cfg)
+    try:
+        report = translate_for_pdf(
+            pdf=Path(pdf),
+            settings=cfg,
+            provider_name=provider,
+            skip_glossary_approval=skip_glossary_approval,
+            two_pass_refine=two_pass_refine,
+        )
+    except Exception as exc:
+        s.error("translate failed", extra={"error": str(exc)})
+        raise typer.Exit(code=2) from exc
+    if json_output:
+        typer.echo(json.dumps(report, ensure_ascii=False))
+    else:
+        for k in (
+            "document_id",
+            "provider",
+            "model",
+            "prompt_version",
+            "glossary_version",
+            "chunks_total",
+            "chunks_translated",
+            "chunks_resumed_skipped",
+            "chunks_from_tm",
+            "chunks_from_cache",
+            "needs_review",
+            "failed",
+            "retries",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd",
+            "time_seconds",
+            "tables_translated",
+            "table_cells_translated",
+            "translation_error_count",
+        ):
+            typer.echo(f"{k}: {report.get(k)}")
+        typer.echo(f"report: {report['output_dir']}/translation_report.json")
 
 
 @app.command()
@@ -196,10 +286,20 @@ def run_all(pdf: str) -> None:
 
 
 @app.command()
-def status() -> None:
-    """Show per-chunk / per-document status from the translation store. (Phase 3/4)"""
-    setup_logging(settings())
-    _not_implemented("status", 3)
+def status(
+    pdf: str = typer.Argument(None, help="PDF or document_id; omit to list documents under data/."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Show per-chunk / per-document status from the SQLite translation store. (Phase 3/4)"""
+    from .status_apply import status_for
+
+    cfg = settings()
+    setup_logging(cfg)
+    info = status_for(pdf=Path(pdf) if pdf else None, settings=cfg)
+    if json_output:
+        typer.echo(json.dumps(info, ensure_ascii=False))
+    else:
+        typer.echo(json.dumps(info, ensure_ascii=False, indent=2))
 
 
 @app.command()
