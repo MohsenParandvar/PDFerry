@@ -19,6 +19,7 @@ import argparse
 import sys
 
 import httpx
+
 from pdftranslator.config import load_settings
 
 
