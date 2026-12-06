@@ -1,0 +1,241 @@
+"""Configuration system: config/default.yaml + environment variable overrides.
+
+Rules:
+- No hard-coded secrets, paths, models, or endpoints in code. Everything comes from
+  the YAML config file (repo-root `config/default.yaml`) or environment variables.
+- Secrets are read ONLY from environment variables, never from the YAML file.
+- Env prefix: ``PDFTRANSLATOR_``. Nested keys use ``__`` as delimiter, e.g.
+  ``PDFTRANSLATOR_LLM__PROVIDERS__QWEN__MODEL=qwen-max``. Values that look like
+  JSON are parsed as JSON; ``null``/``true``/``false``/numbers are coerced.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+ENV_PREFIX = "PDFTRANSLATOR_"
+ENV_NESTED_DELIMITER = "__"
+
+# Name of the YAML file inside config/.
+DEFAULT_CONFIG_FILENAME = "default.yaml"
+
+REPO_ROOT = Path(__file__).resolve().parents[2]  # src/pdftranslator/config.py -> repo root
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / DEFAULT_CONFIG_FILENAME
+
+
+def _default_config_path() -> Path:
+    """Locate config/default.yaml robustly (repo checkout or installed package)."""
+    if DEFAULT_CONFIG_PATH.exists():
+        return DEFAULT_CONFIG_PATH
+    cwd_candidate = Path.cwd() / "config" / DEFAULT_CONFIG_FILENAME
+    if cwd_candidate.exists():
+        return cwd_candidate
+    packaged = Path(__file__).resolve().parent / DEFAULT_CONFIG_FILENAME
+    if packaged.exists():
+        return packaged
+    return DEFAULT_CONFIG_PATH
+
+
+class AppConfig(BaseModel):
+    name: str = "pdftranslator"
+    data_dir: str = "data"
+    logs_dir: str = "logs"
+    log_level: str = "INFO"
+    sample_dir: str = "samples"
+
+    def data_path(self, *parts: str) -> Path:
+        return REPO_ROOT / self.data_dir / Path(*parts)
+
+    def logs_path(self, *parts: str) -> Path:
+        return REPO_ROOT / self.logs_dir / Path(*parts)
+
+
+class LanguagesConfig(BaseModel):
+    source: str = "English"
+    target: str = "Persian"
+    source_code: str = "en"
+    target_code: str = "fa"
+
+
+class ProviderProfile(BaseModel):
+    """One named LLM provider profile. Secrets are NOT stored here."""
+
+    kind: str = "openai-compatible"
+    # base_url / model have NO hard-coded value in code; they come from
+    # config/default.yaml or environment (rule: no hard-coded models/endpoints).
+    base_url: str
+    model: str
+    api_key_env: str | None = None
+    api_key_fallback_env: list[str] = Field(default_factory=list)
+    api_key_optional: bool = True
+    input_price_per_1m: float = 0.0
+    output_price_per_1m: float = 0.0
+    prompt_version: str = "v1"
+
+    def resolve_api_key(self) -> str | None:
+        """Return the API key from the environment, or None. Never reads secrets from YAML."""
+        candidates = [self.api_key_env, *self.api_key_fallback_env]
+        for name in candidates:
+            if not name:
+                continue
+            value = os.environ.get(name)
+            if value:
+                return value
+        return None
+
+
+class LLMConfig(BaseModel):
+    active: str = "qwen"
+    temperature: float = 0.2
+    max_retries: int = 3
+    timeout_seconds: float = 120.0
+    concurrency: int = 4
+    rate_limit_rps: float = 2.0
+    backoff_base_seconds: float = 1.0
+    backoff_max_seconds: float = 30.0
+    json_mode: bool = True
+    providers: dict[str, ProviderProfile] = Field(default_factory=dict)
+
+    def active_provider(self, name: str | None = None) -> ProviderProfile:
+        key = name or self.active
+        if key not in self.providers:
+            raise KeyError(f"unknown LLM provider profile {key!r}; known: {sorted(self.providers)}")
+        return self.providers[key]
+
+
+class ChunkingConfig(BaseModel):
+    target_tokens: int = 1500
+    max_tokens: int = 2000
+    min_tokens: int = 1
+    context_previous_chunks: int = 1
+
+
+class PrescanConfig(BaseModel):
+    max_glossary_candidates: int = 200
+    require_glossary_approval: bool = True
+    approval_file: str = "glossary.approved"
+    skip_glossary_approval_flag: bool = False
+
+
+class ExtractionConfig(BaseModel):
+    extractor: str = "docling"
+    ocr_text_length_threshold: int = 32
+    ocr_image_coverage_threshold: float = 0.5
+    header_footer_repetition_ratio: float = 0.5
+    remove_headers_footers: bool = True
+    fix_hyphenation: bool = True
+    figures_dir: str = "figures"
+    # No hard-coded endpoint/model; values come from config/default.yaml or env.
+    vlm_base_url: str
+    vlm_model: str
+    vlm_api_key_env: str | None = None
+
+
+class OutputConfig(BaseModel):
+    format: str = "pdf"
+    digit_policy: str = "latin"  # latin | persian
+    font_family: str = "Vazirmatn"
+    font_path: str | None = None
+    rtl: str = "auto"  # auto | always | never
+    toc: bool = True
+    page_numbers: bool = True
+    page_size: str = "A4"
+
+
+class StorageConfig(BaseModel):
+    sqlite_filename: str = "translations.db"
+    translations_dirname: str = "translations"
+
+
+class Settings(BaseModel):
+    app: AppConfig = Field(default_factory=AppConfig)
+    languages: LanguagesConfig = Field(default_factory=LanguagesConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    chunking: ChunkingConfig = Field(default_factory=ChunkingConfig)
+    prescan: PrescanConfig = Field(default_factory=PrescanConfig)
+    extraction: ExtractionConfig = Field(default_factory=ExtractionConfig)
+    output: OutputConfig = Field(default_factory=OutputConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+
+    # Non-field extra info about where this config came from (not user-settable).
+    config_path: str | None = None
+
+    def llm_provider(self, name: str | None = None) -> ProviderProfile:
+        return self.llm.active_provider(name)
+
+
+def _coerce_scalar(raw: str) -> Any:
+    """Coerce an env string to JSON/bool/number if possible."""
+    stripped = raw.strip()
+    if stripped.lower() in {"null", "none", "~"}:
+        return None
+    if stripped.lower() == "true":
+        return True
+    if stripped.lower() == "false":
+        return False
+    try:
+        return json.loads(stripped)
+    except (ValueError, TypeError):
+        return raw
+
+
+def _set_nested(data: dict[str, Any], path: list[str], value: Any) -> None:
+    cursor = data
+    for key in path[:-1]:
+        nxt = cursor.get(key)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            cursor[key] = nxt
+        cursor = nxt
+    cursor[path[-1]] = value
+
+
+def apply_env_overrides(data: dict[str, Any], environ: dict[str, str] | None = None) -> dict[str, Any]:
+    """Apply ``PDFTRANSLATOR_*`` environment variables onto a nested config dict."""
+    env = os.environ if environ is None else environ
+    result = json.loads(json.dumps(data))  # deep copy
+    # Stable ordering: shorter paths first so nested explicit keys win over broader ones.
+    matches: list[tuple[list[str], Any]] = []
+    for name, raw in env.items():
+        if not name.startswith(ENV_PREFIX):
+            continue
+        suffix = name[len(ENV_PREFIX) :]
+        if not suffix:
+            continue
+        path = [p.lower() for p in suffix.split(ENV_NESTED_DELIMITER) if p]
+        if not path:
+            continue
+        matches.append((path, _coerce_scalar(raw)))
+    for path, value in sorted(matches, key=lambda item: len(item[0])):
+        _set_nested(result, path, value)
+    return result
+
+
+def load_yaml_config(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as fh:
+        loaded = yaml.safe_load(fh)
+    return loaded or {}
+
+
+def load_settings(config_path: Path | str | None = None, environ: dict[str, str] | None = None) -> Settings:
+    """Load settings from YAML then apply environment overrides."""
+    path = Path(config_path) if config_path else _default_config_path()
+    env = os.environ if environ is None else environ
+    # Allow pointing at an alternate config file via env.
+    env_config_path = env.get(ENV_PREFIX + "CONFIG_PATH")
+    if config_path is None and env_config_path:
+        path = Path(env_config_path)
+    data = load_yaml_config(path)
+    data = apply_env_overrides(data, env)
+    settings = Settings.model_validate(data)
+    settings.config_path = str(path)
+    # Resolve relative app paths against repo root.
+    return settings

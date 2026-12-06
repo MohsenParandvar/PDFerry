@@ -1,0 +1,99 @@
+# pdftranslator default configuration.
+# Secrets NEVER live here. API keys are read from environment variables (see .env.example).
+# Every value can be overridden with an environment variable:
+#   PDFTRANSLATOR_<SECTION>__<KEY>=value        e.g. PDFTRANSLATOR_LLM__MODEL=qwen-max
+# Nested lists/dicts can be overridden with JSON values.
+# Relative paths are resolved against the repository root (the directory containing config/).
+
+app:
+  name: pdftranslator
+  data_dir: data            # per-document outputs (elements.json, prescan.json, chunks, logs, db)
+  logs_dir: logs            # structured per-document log files live here
+  log_level: INFO
+  sample_dir: samples
+
+# --- Languages (default English -> Persian; configurable) ---
+languages:
+  source: English
+  target: Persian
+  source_code: en
+  target_code: fa
+
+# --- Translation LLM (OpenAI-compatible HTTP; provider-independent core) ---
+llm:
+  active: qwen              # which named provider profile to use
+  temperature: 0.2          # low temperature per roadmap (0-0.3)
+  max_retries: 3            # automatic retries per chunk before needs_review
+  timeout_seconds: 120
+  concurrency: 4            # max parallel in-flight requests
+  rate_limit_rps: 2.0       # requests/second ceiling (simple token bucket)
+  backoff_base_seconds: 1.0
+  backoff_max_seconds: 30.0
+  json_mode: true           # request JSON structured output when supported
+  providers:
+    # Qwen first (roadmap). Works with Alibaba DashScope, OpenRouter, local Ollama/vLLM:
+    # set base_url + model + api key env var accordingly. No endpoint hard-coded in code.
+    qwen:
+      kind: openai-compatible
+      base_url: http://127.0.0.1:11434/v1   # local Ollama default; override via env
+      model: qwen2.5:3b                      # model name; override via env (verified locally)
+      api_key_env: PDFTRANSLATOR_QWEN_API_KEY
+      api_key_fallback_env: [DASHSCOPE_API_KEY, OPENROUTER_API_KEY, QWEN_API_KEY, OPENAI_API_KEY]
+      api_key_optional: true                 # local servers often need no key
+      input_price_per_1m: 0.0                # USD per 1M input tokens; set for cost estimate
+      output_price_per_1m: 0.0               # USD per 1M output tokens
+      prompt_version: v1
+    # Second, NON-Qwen model for comparison (roadmap requirement).
+    secondary:
+      kind: openai-compatible
+      base_url: http://127.0.0.1:11434/v1
+      model: llama3.1:8b
+      api_key_env: PDFTRANSLATOR_SECONDARY_API_KEY
+      api_key_fallback_env: [OPENAI_API_KEY]
+      api_key_optional: true
+      input_price_per_1m: 0.0
+      output_price_per_1m: 0.0
+      prompt_version: v1
+
+# --- Chunking ---
+chunking:
+  target_tokens: 1500       # 1000-2000 per roadmap
+  max_tokens: 2000
+  min_tokens: 1
+  context_previous_chunks: 1
+
+# --- Pre-scan ---
+prescan:
+  max_glossary_candidates: 200
+  require_glossary_approval: true   # translation waits for glossary approval unless skipped
+  approval_file: glossary.approved  # marker written by `pdftranslator prescan --approve`
+  skip_glossary_approval_flag: false
+
+# --- Extraction ---
+extraction:
+  extractor: docling        # docling | pymupdf | paddleocr | vlm ; routed per page
+  ocr_text_length_threshold: 32     # per-page text chars below which page is routed to OCR
+  ocr_image_coverage_threshold: 0.5 # image coverage above which (with little text) page is scanned
+  header_footer_repetition_ratio: 0.5
+  remove_headers_footers: true
+  fix_hyphenation: true
+  figures_dir: figures      # per-document subdir for extracted images
+  vlm_base_url: http://127.0.0.1:11434/v1
+  vlm_model: qwen-vl-plus
+  vlm_api_key_env: PDFTRANSLATOR_QWEN_API_KEY
+
+# --- Output / reconstruction ---
+output:
+  format: pdf               # pdf | docx | markdown
+  digit_policy: latin       # latin | persian  (Persian digit policy; default Latin preserved)
+  font_family: Vazirmatn    # embedded Persian font; fallback chain configured in CSS
+  font_path: null           # optional path to .ttf/.otf; null = use bundled font if present
+  rtl: auto                 # auto | always | never ; auto = target language is RTL
+  toc: true
+  page_numbers: true
+  page_size: A4
+
+# --- Storage ---
+storage:
+  sqlite_filename: translations.db
+  translations_dirname: translations   # versioned JSON store alongside SQLite
