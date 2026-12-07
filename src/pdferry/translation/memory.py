@@ -1,12 +1,13 @@
 """Translation Memory (roadmap §8.3): exact-match reuse via hash. Fuzzy later.
 
-Keyed by normalized source text hash. Separate from response cache.
+Keyed by normalized source text hash. Separate from response cache. Thread-safe.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import threading
 
 from pydantic import BaseModel
 
@@ -28,14 +29,18 @@ class TMHit(BaseModel):
 class TranslationMemory:
     def __init__(self) -> None:
         self._store: dict[str, TMHit] = {}
+        self._lock = threading.RLock()
 
     def add(self, source: str, target: str) -> None:
         h = source_hash(source)
-        self._store[h] = TMHit(source=source, target=target, source_hash=h)
+        with self._lock:
+            self._store[h] = TMHit(source=source, target=target, source_hash=h)
 
     def lookup_exact(self, source: str) -> str | None:
-        hit = self._store.get(source_hash(source))
-        return hit.target if hit else None
+        with self._lock:
+            hit = self._store.get(source_hash(source))
+            return hit.target if hit else None
 
     def __len__(self) -> int:
-        return len(self._store)
+        with self._lock:
+            return len(self._store)

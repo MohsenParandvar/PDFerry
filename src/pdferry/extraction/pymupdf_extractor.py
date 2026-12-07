@@ -202,8 +202,14 @@ class PyMuPDFExtractor(Extractor):
         self, page: fitz.Page, page_no: int, document_id: str, pw: float, ph: float
     ) -> list[Element]:
         try:
-            tables_finder = page.find_tables()
+            tables_finder = page.find_tables(use_layout=self.config.table_use_layout)
             tables = tables_finder.tables
+        except TypeError:
+            # older PyMuPDF without `use_layout`
+            try:
+                tables = page.find_tables().tables
+            except Exception:
+                tables = []
         except Exception:
             tables = []
         table_boxes = [tuple(t.bbox) for t in tables]

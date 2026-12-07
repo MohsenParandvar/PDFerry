@@ -167,3 +167,18 @@ Short ADRs: decision, reason, alternatives. Append new ones; don't rewrite histo
 - **Sample + checklist.** `docs/phase-5-sample.pdf`. `docs/phase-5-rtl-checklist.md`. `docs/phase-5-report.md`. Synthetic 10-page sample; rendered; automatic checks; **human visual review pending**.
 - **Tests.** `tests/test_reconstruction.py`. **Fault-style rendering checks**: RTL/LTR, embedded/fallback fonts, headings, paragraphs, lists, footnotes, figure + caption + missing image, translated table + `dir=rtl` + header + cells + **RTL column order in PDF bboxes**, digit policy, URL safety, mixed-direction + punctuation, PDF + TOC + page numbers + `Vazirmatn`, `untranslated`, `needs_review`, Markdown, DOCX, `Reconstructor`, CLI.
 - **Honestly NOT in P5.** No human visual review; no full-fidelity DOCX image embedding; no perfect footnote re-linking; no claim WeasyPrint `unicode-bidi:isolate`; no layout-preserving mode (Phase 8); no real-world accuracy; no page-preservation (Phase 8). **P6 full-scale.**
+
+## ADR-0024 Phase 6 full-scale validation + perf + tuning scaffolding
+- **Scale test.** `scripts/run_full_scale_offline.py`; clearly-labeled synthetic **300-page**; `n_pages=300`. Full `extract -> prescan(no LLM) -> chunk -> translate(offline; checkpoint; P4 rule checks) -> reconstruct`. Offline provider **not translation accuracy**. Real LLM + human acceptance not claimed.
+- **Metrics.** `time`, `timings`, `tokens`, `cost`, `retries`, `failed`, `translation_errors`, `ocr_errors_separate`, `needs_review`, `validation_chunks_needs_review`, `review`, `checkpoint_versions`, `provider_calls`, `pages`, `elements`, `chunks`, `output`. `cost_usd` `0.0` honest local; `cost_known`; no invented pricing.
+- **300+ actual.** `page_count=300`, `source_pdf_pages=300`, `elements=1200`, `chunks_total=600`, `chunks_translated=600`, `needs_review=0`, `failed=0`, `retries=0`, `input_tokens=0`, `output_tokens=0`, `time total=10.394s` (`extraction=1.703`, `reconstruction=7.905`, `translation=0.742`, `prescan=.021`, `chunking=.022`), `peak_rss=309MB`. Before `table_use_layout=true`: `extraction=46.43`, `total=55.5`.
+- **Perf + concurrency.**
+  - `ResponseCache` `RLock`, atomic unique tmp, `flush`, `persist_every`. `llm.cache_persist_every`. Measured 600 puts `2.243s -> 2.009s`; `persist_every=32 + flush = .067s`.
+  - `TranslationMemory` `RLock`.
+  - SQLite checkpoint serialized in `_checkpoint` main; workers don't share `sqlite3.Connection`; checkpoint per chunk + per attempt; WAL.
+  - `translate_document` concurrency test + restart.
+  - **Hard kill** `os._exit(17)`, kill at call 50, checkpointed `49`; restart `chunks_resumed_skipped=49`, `chunks_translated=551`, `provider_calls=551`, total 600, failed 0. `source_hash` + `prompt_version` + `glossary_version` + `FINISHED`.
+- **Extraction perf.** `extraction.table_use_layout`. PyMuPDF `find_tables(use_layout=...)`; `TypeError` fallback; **default true** accuracy; opt-in false speed. **Measured** 300p 48.3s→1.64s; synthetic complex tables on pages 2,5,8 same count true/false. Not claimed real accuracy.
+- **Tuning.** `scripts/tune_chunking.py`. Golden `samples/golden`. chunk 1000/1500/2000. On short synthetic, no discrimination. `chunks_total=48`, `token_avg=68.6`, `token_max=132`, `rechunk_stable_ids`. Prompt checks + glossary matching + injection + placeholders + number + URL + JSON. `evaluate_golden`. `chrf` + `comet` conditional. **No human refs; no real LLM A/B; no `translate.v2`; no claim.**
+- **User docs.** `docs/user-guide.md`; install; config; CLI; outputs; QA + review; RTL + fallbacks; scale; troubleshooting; honesty. `docs/phase-6-report.md`.
+- **NOT** Phase-7 infra; no Celery/Redis/PostgreSQL/MinIO/web. No new runtime dependency.

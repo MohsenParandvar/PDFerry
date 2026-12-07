@@ -101,6 +101,7 @@ class LLMConfig(BaseModel):
     backoff_max_seconds: float = 30.0
     json_mode: bool = True
     two_pass_refine: bool = False  # optional two-pass refine mode (roadmap 8.4)
+    cache_persist_every: int = 1  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
     def active_provider(self, name: str | None = None) -> ProviderProfile:
@@ -132,6 +133,9 @@ class ExtractionConfig(BaseModel):
     remove_headers_footers: bool = True
     fix_hyphenation: bool = True
     figures_dir: str = "figures"
+    table_use_layout: bool = (
+        True  # PyMuPDF find_tables use_layout (accuracy vs speed); fall back if unsupported
+    )
     # No hard-coded endpoint/model; values come from config/default.yaml or env.
     vlm_base_url: str | None = None
     vlm_model: str | None = None

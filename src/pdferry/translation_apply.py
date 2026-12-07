@@ -134,7 +134,7 @@ def translate_for_pdf(
             store,
             document_id=doc_id,
             glossary=glossary,
-            cache=_make_cache(output_dir),
+            cache=_make_cache(output_dir, persist_every=settings.llm.cache_persist_every),
             model_name=f"{provider_profile.kind}:{provider_profile.model}",
             escalation_provider=escalation_provider,
             reviewer=reviewer,
@@ -175,6 +175,8 @@ def translate_for_pdf(
             json.dumps(cells_needing_review, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
+        if engine.cache is not None:
+            engine.cache.flush()  # durable response cache at checkpoint end
         totals = store.totals(doc_id)
         counts = store.counts_by_status(doc_id)
 
@@ -245,7 +247,7 @@ def translate_for_pdf(
     return report_dict
 
 
-def _make_cache(output_dir: Path):
+def _make_cache(output_dir: Path, persist_every: int = 1):
     from .translation.cache import ResponseCache
 
-    return ResponseCache(output_dir / "response_cache.json")
+    return ResponseCache(output_dir / "response_cache.json", persist_every=persist_every)

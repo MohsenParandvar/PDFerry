@@ -105,4 +105,4 @@ uv run ruff check .
 uv run pytest
 ```
 
-Decisions are recorded in `docs/decisions.md`. Baseline comparison in `docs/baseline.md`.
+Decisions are recorded in `docs/decisions.md`. Baseline comparison in `docs/baseline.md`. **User guide:** `docs/user-guide.md`. Phase reports + RTL checklist + full-scale in `docs/`.

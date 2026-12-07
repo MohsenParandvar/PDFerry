@@ -30,6 +30,7 @@ llm:
   backoff_base_seconds: 1.0
   backoff_max_seconds: 30.0
   json_mode: true           # request JSON structured output when supported
+  cache_persist_every: 1    # response-cache disk flushes per N puts; SQLite checkpoints every chunk
   providers:
     # Qwen first (roadmap). Works with Alibaba DashScope, OpenRouter, local Ollama/vLLM:
     # set base_url + model + api key env var accordingly. No endpoint hard-coded in code.
@@ -78,6 +79,7 @@ extraction:
   remove_headers_footers: true
   fix_hyphenation: true
   figures_dir: figures      # per-document subdir for extracted images
+  table_use_layout: true    # find_tables accuracy vs speed; false = rulings-based (faster); fall back if unsupported
   vlm_base_url: http://127.0.0.1:11434/v1
   vlm_model: qwen-vl-plus
   vlm_api_key_env: PDFERRY_QWEN_API_KEY
