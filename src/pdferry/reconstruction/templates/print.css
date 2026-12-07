@@ -1,0 +1,125 @@
+/* PDFerry Phase-5 reconstruction CSS. Direction is set per document (rtl/ltr);
+   dir="rtl" + direction + bidi unicode handled by WeasyPrint. Persian-capable
+   embedded font with system fallbacks. Page numbers + TOC via CSS Paged Media. */
+
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("@@FONT_REGULAR_URI@@");
+  font-weight: normal;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("@@FONT_BOLD_URI@@");
+  font-weight: bold;
+  font-style: normal;
+}
+
+@page {
+  size: @@PAGE_SIZE@@;
+  margin: 20mm 18mm 22mm 18mm;
+  @@PAGE_NUMBER_RULES@@
+  @top-center {
+    content: string(doc-title);
+    font-family: @@FONT_FAMILY@@, "DejaVu Sans", "FreeSans", sans-serif;
+    font-size: 8pt;
+    color: #777;
+  }
+}
+
+html {
+  /* direction + lang are set on <html>; CSS `dir`/`lang` are not CSS properties. */
+}
+
+body {
+  direction: @@DIR@@;
+  font-family: @@FONT_FAMILY@@, "Vazirmatn", "Noto Sans Arabic", "FreeSans", "DejaVu Sans", sans-serif;
+  font-size: 11pt;
+  line-height: 1.75;
+  color: #111;
+  text-align: justify;
+}
+
+/* title + structure */
+.doc-title { string-set: doc-title content(); }
+h1, h2, h3, h4, h5, h6 {
+  font-weight: bold;
+  line-height: 1.35;
+  margin: 1.1em 0 0.45em;
+  break-after: avoid;
+  text-align: start;
+}
+h1 { font-size: 1.55em; border-bottom: 1px solid #999; padding-bottom: 0.2em; }
+h2 { font-size: 1.3em; }
+h3 { font-size: 1.15em; }
+h1.doc-title { border-bottom: none; text-align: center; margin-top: 0; }
+
+p { margin: 0.55em 0; orphans: 2; widows: 2; }
+p.caption, figcaption { font-size: 0.92em; color: #444; text-align: center; margin-top: 0.3em; }
+p.caption { text-align: center; }
+p.footnote, aside.footnote, .footnote {
+  font-size: 0.85em;
+  border-top: 1px solid #999;
+  margin-top: 0.8em;
+  padding-top: 0.3em;
+  color: #222;
+}
+.footnote sup { margin-inline-end: 0.3em; }
+.footnote-marker { color: #555; }
+
+/* lists */
+ul, ol { margin: 0.5em 0; padding-inline-start: 1.4em; }
+li { margin: 0.25em 0; }
+ul ul, ol ol, ul ol, ol ul { margin: 0.25em 0; }
+li::marker { color: #333; }
+
+/* figures */
+figure { margin: 1em 0; break-inside: avoid; text-align: center; }
+figure img { max-width: 100%; height: auto; }
+figure figcaption { direction: @@DIR@@; }
+img { max-width: 100%; }
+
+/* tables: RTL column order follows `direction: rtl` on table + document */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  break-inside: avoid;
+  direction: @@DIR@@;
+  font-size: 0.95em;
+}
+th, td {
+  border: 1px solid #666;
+  padding: 4px 8px;
+  text-align: start;
+  vertical-align: top;
+}
+th { background: #eee; font-weight: bold; }
+table caption { caption-side: top; font-size: 0.92em; color: #444; margin-bottom: 0.3em; }
+
+/* code + formula */
+pre, code, kbd, samp { font-family: "DejaVu Sans Mono", monospace; direction: ltr; text-align: left; }
+pre { background: #f5f5f5; padding: 0.5em; border-radius: 4px; white-space: pre-wrap; }
+.formula { direction: ltr; text-align: center; margin: 0.8em 0; font-family: serif; }
+.code-block { direction: ltr; text-align: left; }
+
+/* mixed-direction sanity: LTR islands inside RTL text */
+a { color: #0645ad; text-decoration: none; overflow-wrap: break-word; }
+
+/* table of contents */
+.toc { margin: 1.5em 0; page-break-after: always; }
+.toc h1, .toc h2 { border-bottom: 1px solid #999; }
+.toc ol, .toc ul { list-style: none; padding-inline-start: 0; }
+.toc li { margin: 0.3em 0; }
+.toc a { color: #111; display: block; }
+.toc a::after {
+  content: leader(".") target-counter(attr(href), page, @@COUNTER_STYLE@@);
+  color: #555;
+}
+.toc .level-1 { font-weight: bold; }
+.toc .level-2 { padding-inline-start: 1.2em; }
+.toc .level-3 { padding-inline-start: 2.4em; font-size: 0.95em; }
+
+/* untranslated / flagged markers (visible, honest) */
+.untranslated { background: #fff7e6; }
+.needs-review { border-inline-start: 3px solid #e0a800; padding-inline-start: 0.4em; }

@@ -318,17 +318,188 @@ def validate(
 
 
 @app.command()
-def build() -> None:
-    """Reconstruct translated output (RTL PDF; fallbacks DOCX/Markdown). (Phase 5)"""
-    setup_logging(settings())
-    _not_implemented("build", 5)
+def build(
+    pdf: str,
+    output: str = typer.Option(None, "--output", help="output path; default <doc>/translated.<format>."),
+    format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx (fallbacks)."),
+    title: str = typer.Option(None, "--title", help="document title."),
+    rtl: bool = typer.Option(None, "--rtl/--ltr", help="force RTL/LTR; default output.rtl=auto."),
+    digits: str = typer.Option(None, "--digits", help="latin | persian digit policy."),
+    toc: bool = typer.Option(None, "--toc/--no-toc", help="table of contents; default output.toc."),
+    page_numbers: bool = typer.Option(
+        None, "--page-numbers/--no-page-numbers", help="page numbers; default output.page_numbers."
+    ),
+    font_family: str = typer.Option(None, "--font", help="font family; default output.font_family."),
+    font_path: str = typer.Option(None, "--font-path", help="embed a specific TTF/OTF."),
+    page_size: str = typer.Option(None, "--page-size", help="A4 | Letter ...; default output.page_size."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Reconstruct translated output: RTL/LTR HTML+CSS -> WeasyPrint PDF; Markdown + DOCX fallbacks.
+
+    Headings, paragraphs, lists, footnotes, images + captions, tables (RTL column
+    order); TOC; page numbers; digit policy; embedded Persian font + fallback.
+    """
+    from .reconstruction import reconstruct_document
+
+    cfg = settings()
+    s = setup_logging(cfg)
+    pdf_path = Path(pdf)
+    doc_id, out = _document_dir(pdf_path)
+
+    document = None
+    elements_path = out / "elements.json"
+    if elements_path.exists():
+        try:
+            from .extraction.store import read_elements
+
+            document = read_elements(elements_path)
+        except Exception:
+            document = None
+
+    if format.lower() in ("md", "markdown"):
+        suffix = ".md"
+    elif format.lower() == "docx":
+        suffix = ".docx"
+    elif format.lower() == "html":
+        suffix = ".html"
+    else:
+        suffix = ".pdf"
+    output_path = Path(output) if output else out / f"translated{suffix}"
+
+    try:
+        result = reconstruct_document(
+            out,
+            document=document,
+            title=title,
+            output_path=output_path,
+            format=format,
+            settings=cfg,
+            rtl=rtl,
+            digit_policy=digits,
+            toc=toc,
+            page_numbers=page_numbers,
+            font_family=font_family,
+            font_path=font_path,
+            page_size=page_size,
+            output_dir=out,
+        )
+    except Exception as exc:
+        s.error("build failed", extra={"error": str(exc)})
+        raise typer.Exit(code=2) from exc
+
+    s.info("built", extra={"document_id": doc_id, "output_path": result.get("output_path", str(output_path))})
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        for k in (
+            "document_id",
+            "output_path",
+            "format",
+            "rtl",
+            "digit_policy",
+            "chunks_total",
+            "chunks_rendered",
+            "chunks_untranslated",
+            "chunks_needs_review",
+            "headings",
+            "paragraphs",
+            "lists",
+            "list_items",
+            "footnotes",
+            "figures_rendered",
+            "captions_rendered",
+            "tables_rendered",
+            "tables_translated_used",
+            "placeholders_restored",
+            "placeholders_unresolved",
+            "toc_entries",
+            "page_numbers",
+            "page_count",
+            "html_path",
+            "build_report_path",
+        ):
+            typer.echo(f"{k}: {result.get(k)}")
 
 
 @app.command(name="run-all")
-def run_all(pdf: str) -> None:
-    """Run the full pipeline end to end. (Phase 5)"""
-    setup_logging(settings())
-    _not_implemented("run-all", 5)
+def run_all(
+    pdf: str,
+    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    no_llm: bool = typer.Option(False, "--no-llm", help="prescan without LLM."),
+    skip_glossary_approval: bool = typer.Option(
+        False, "--skip-glossary-approval", help="bypass glossary gate."
+    ),
+    format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx."),
+    output: str = typer.Option(None, "--output", help="output path."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5)"""
+    cfg = settings()
+    s = setup_logging(cfg)
+    pdf_path = Path(pdf)
+    results: dict = {}
+
+    try:
+        from .prescan_apply import run_prescan_for_pdf
+
+        results["prescan"] = run_prescan_for_pdf(
+            pdf=pdf_path,
+            settings=cfg,
+            extractor=None,
+            use_llm=not no_llm,
+            provider_name=provider,
+            approve=False,
+            skip_glossary_approval=skip_glossary_approval,
+        )
+
+        from .translation_apply import translate_for_pdf
+
+        results["translate"] = translate_for_pdf(
+            pdf=pdf_path,
+            settings=cfg,
+            provider_name=provider,
+            skip_glossary_approval=skip_glossary_approval,
+        )
+
+        from .reconstruction import reconstruct_document
+
+        doc_id, out = _document_dir(pdf_path)
+        document = None
+        if (out / "elements.json").exists():
+            try:
+                from .extraction.store import read_elements
+
+                document = read_elements(out / "elements.json")
+            except Exception:
+                document = None
+        suffix = {"md": ".md", "markdown": ".md", "docx": ".docx", "html": ".html"}.get(
+            format.lower(), ".pdf"
+        )
+        output_path = Path(output) if output else out / f"translated{suffix}"
+        results["build"] = reconstruct_document(
+            out,
+            document=document,
+            output_path=output_path,
+            format=format,
+            settings=cfg,
+            output_dir=out,
+        )
+        results["document_id"] = doc_id
+        results["output_path"] = results["build"].get("output_path", str(output_path))
+    except Exception as exc:
+        s.error("run-all failed", extra={"error": str(exc)})
+        raise typer.Exit(code=2) from exc
+
+    if json_output:
+        typer.echo(json.dumps(results, ensure_ascii=False, default=str))
+    else:
+        typer.echo(f"document_id: {results.get('document_id')}")
+        typer.echo(f"output_path: {results.get('output_path')}")
+        typer.echo(f"chunks_total: {results.get('translate', {}).get('chunks_total')}")
+        typer.echo(f"needs_review: {results.get('translate', {}).get('needs_review')}")
+        typer.echo(f"failed: {results.get('translate', {}).get('failed')}")
+        val_needs_review = results.get("translate", {}).get("validation_chunks_needs_review")
+        typer.echo(f"validation_chunks_needs_review: {val_needs_review}")
 
 
 @app.command()

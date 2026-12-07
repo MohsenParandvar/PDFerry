@@ -67,3 +67,4 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 # Persian/Arabic Unicode in regexes, test data and rendering is intentional.
 "tests/*" = ["RUF001"]
 "src/pdferry/validation/*" = ["RUF001"]
+"src/pdferry/reconstruction/*" = ["RUF001"]

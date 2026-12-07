@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<title>The Quiet Machinery of Everyday Life</title>
+<style>
+/* PDFerry Phase-5 reconstruction CSS. Direction is set per document (rtl/ltr);
+   dir="rtl" + direction + bidi unicode handled by WeasyPrint. Persian-capable
+   embedded font with system fallbacks. Page numbers + TOC via CSS Paged Media. */
+
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("file:///home/mhsn/ai/pdferry/pdf-translator/fonts/Vazirmatn-Regular.ttf");
+  font-weight: normal;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("file:///home/mhsn/ai/pdferry/pdf-translator/fonts/Vazirmatn-SemiBold.ttf");
+  font-weight: bold;
+  font-style: normal;
+}
+
+@page {
+  size: A4;
+  margin: 20mm 18mm 22mm 18mm;
+  @bottom-center {
+    content: counter(page, decimal);
+    font-family: "Vazirmatn", "DejaVu Sans", "FreeSans", sans-serif;
+    font-size: 9pt;
+    color: #444;
+  }
+  @top-center {
+    content: string(doc-title);
+    font-family: "Vazirmatn", "DejaVu Sans", "FreeSans", sans-serif;
+    font-size: 8pt;
+    color: #777;
+  }
+}
+
+html {
+  /* direction + lang are set on <html>; CSS `dir`/`lang` are not CSS properties. */
+}
+
+body {
+  direction: rtl;
+  font-family: "Vazirmatn", "Vazirmatn", "Noto Sans Arabic", "FreeSans", "DejaVu Sans", sans-serif;
+  font-size: 11pt;
+  line-height: 1.75;
+  color: #111;
+  text-align: justify;
+}
+
+/* title + structure */
+.doc-title { string-set: doc-title content(); }
+h1, h2, h3, h4, h5, h6 {
+  font-weight: bold;
+  line-height: 1.35;
+  margin: 1.1em 0 0.45em;
+  break-after: avoid;
+  text-align: start;
+}
+h1 { font-size: 1.55em; border-bottom: 1px solid #999; padding-bottom: 0.2em; }
+h2 { font-size: 1.3em; }
+h3 { font-size: 1.15em; }
+h1.doc-title { border-bottom: none; text-align: center; margin-top: 0; }
+
+p { margin: 0.55em 0; orphans: 2; widows: 2; }
+p.caption, figcaption { font-size: 0.92em; color: #444; text-align: center; margin-top: 0.3em; }
+p.caption { text-align: center; }
+p.footnote, aside.footnote, .footnote {
+  font-size: 0.85em;
+  border-top: 1px solid #999;
+  margin-top: 0.8em;
+  padding-top: 0.3em;
+  color: #222;
+}
+.footnote sup { margin-inline-end: 0.3em; }
+.footnote-marker { color: #555; }
+
+/* lists */
+ul, ol { margin: 0.5em 0; padding-inline-start: 1.4em; }
+li { margin: 0.25em 0; }
+ul ul, ol ol, ul ol, ol ul { margin: 0.25em 0; }
+li::marker { color: #333; }
+
+/* figures */
+figure { margin: 1em 0; break-inside: avoid; text-align: center; }
+figure img { max-width: 100%; height: auto; }
+figure figcaption { direction: rtl; }
+img { max-width: 100%; }
+
+/* tables: RTL column order follows `direction: rtl` on table + document */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  break-inside: avoid;
+  direction: rtl;
+  font-size: 0.95em;
+}
+th, td {
+  border: 1px solid #666;
+  padding: 4px 8px;
+  text-align: start;
+  vertical-align: top;
+}
+th { background: #eee; font-weight: bold; }
+table caption { caption-side: top; font-size: 0.92em; color: #444; margin-bottom: 0.3em; }
+
+/* code + formula */
+pre, code, kbd, samp { font-family: "DejaVu Sans Mono", monospace; direction: ltr; text-align: left; }
+pre { background: #f5f5f5; padding: 0.5em; border-radius: 4px; white-space: pre-wrap; }
+.formula { direction: ltr; text-align: center; margin: 0.8em 0; font-family: serif; }
+.code-block { direction: ltr; text-align: left; }
+
+/* mixed-direction sanity: LTR islands inside RTL text */
+a { color: #0645ad; text-decoration: none; overflow-wrap: break-word; }
+
+/* table of contents */
+.toc { margin: 1.5em 0; page-break-after: always; }
+.toc h1, .toc h2 { border-bottom: 1px solid #999; }
+.toc ol, .toc ul { list-style: none; padding-inline-start: 0; }
+.toc li { margin: 0.3em 0; }
+.toc a { color: #111; display: block; }
+.toc a::after {
+  content: leader(".") target-counter(attr(href), page, decimal);
+  color: #555;
+}
+.toc .level-1 { font-weight: bold; }
+.toc .level-2 { padding-inline-start: 1.2em; }
+.toc .level-3 { padding-inline-start: 2.4em; font-size: 0.95em; }
+
+/* untranslated / flagged markers (visible, honest) */
+.untranslated { background: #fff7e6; }
+.needs-review { border-inline-start: 3px solid #e0a800; padding-inline-start: 0.4em; }
+
+</style>
+</head>
+<body dir="rtl">
+<h1 class="doc-title">The Quiet Machinery of Everyday Life</h1>
+<nav class="toc" dir="rtl"><h1>فهرست مطالب</h1><ol><li class="level-1"><a href="#h1">رویکرد های صامت در زندگی روزمره</a></li><li class="level-2"><a href="#h2">تعدادی کتاب</a></li><li class="level-2"><a href="#h3">چه کشورها یاد گرفتند</a></li><li class="level-2"><a href="#h4">هم شکل در سیستم‌های دیجیتال</a></li><li class="level-2"><a href="#h5">ترجمه یک نوع خاص از ترکیب‌سازی است. یک متن در یک زبان، یک دвер است که بیش از سالها قلم معمولی نمی‌توانند باشند. ترجمه این دвер را بدون حرکت ساختمان، بدون می‌تواند بزرگ کند و ترجمه خوب می‌تواند صدا اصلی را نگه دار کند و آن را در زبان جدید صحیح بگوید.</a></li><li class="level-2"><a href="#h6">ماشین‌ها به کار می‌ریزند</a></li><li class="level-2"><a href="#h7">چرا ساختار مهم است</a></li><li class="level-2"><a href="#h8">هیچ چیز نیست که نیازی به پرداخت نیست</a></li><li class="level-2"><a href="#h9">یک ماشین برای تبادل</a></li><li class="level-2"><a href="#h10">تعدادی یک نسخه</a></li></ol></nav>
+<h1 id="h1" dir="rtl">رویکرد های صامت در زندگی روزمره</h1>
+<p dir="rtl">یک نمونه مصنوعی<br/>یک موتور خیلی کوچک برای تبدیل ناقصیت به ترکیب وجود است. هر کتاب در کنار کتابخانه، بسیار زود از خود پرداخته است، زیرا یک نسخه می‌تواند یک م读者，然后是教室，跨越多年。<br/>یک عمل معمولی مانند بسته شدن را در نظر بگیرید. یک شخص به دست کتاب می‌رسد، کتاب را پیدا می‌کند، آن را بیایید خانه‌ای، آن را با سرعت کم می‌خواند و آن را با چشمان کمی روزانه برمی‌گرداند. هیچ چیز نمی‌بندی شود. تنها موردی که مورد نیاز است، توجه است و توجه، پس از اعطای آن، نمی‌تواند بازگردانی شود.</p>
+<h2 id="h2" dir="rtl">تعدادی کتاب</h2>
+<p dir="rtl">اینکه یک عمل معمولی از اجاره کتاب را ببینیم. یک فرد به دلیل اینکه به مکانیکی می‌ریزد، یک عنوان پیدا می‌کند، آن را بیرون می‌گیرد، آن را به خانه خود می‌گذارد، آن را به سرعت مطالعه می‌کند و آن را با چشمانی کمی تخریب می‌کند. هیچ چیز نمی‌بندد. تنها موردی که مورد نیاز است، توجه است و توجه، یکبار اعطای شده، نمی‌تواند بازگردانده شود.</p>
+<h2 id="h3" dir="rtl">چه کشورها یاد گرفتند</h2>
+<p dir="rtl">شهرها این دروس را به سرعت یاد گرفتند. کتابخانه‌های کارلینگ، که در اوایل قرن بیستم ساخته شدند، نه کاره بودند. آنها ابزار ابتدایی بودند، مانند یک نیروگاه، زیرا یک مطالع‌کننده که می‌بیند چگونگی مطالعه، می‌خواهد، رای‌گیری کند و یک کودک را معلم کند و شهر به این می‌رسد که بهتر است. درباره این امر، همان ریاضی تکرار شده در سیستم‌های هوش مصنوعی است. یک تابع که بیان‌شده است، می‌تواند بیلیون‌ها بار اجرا شود. یک متن که بیان‌شده است، می‌تواند یک بار ترجمه شود و در همه جا مطالعه شود. هزینه در جای اولیه رخ می‌دهد؛ نتیجه تکرار می‌شود.</p>
+<h2 id="h4" dir="rtl">هم شکل در سیستم‌های دیجیتال</h2>
+<p dir="rtl">آنقدری که در نرم افزار وجود دارد، همین ریاضی به سرعت دوباره ظاهر می‌شود. یک تابع که یک بار نوشته شده، می‌تواند بیلیون بار اجرا شود. یک نکات که یک بار نوشته شده، می‌تواند یک بار ترجمه شود و در همه جا مطالعه شود. هزینه در ابتدا رخ می‌دهد؛ نتیجه تکرار می‌شود. ترجمه نوعی جایگزینی است. یک متن در زبان یک زبان، یک دشمنی است که بسیاری از مخاطبان نمی‌توانند فتح کنند. ترجمه این دشمنی را بدون حرکت ساختمان، بیشتر می‌کند و ترجمه خوب نتیجه‌های اصلی را می‌گیرد و آن را در زبان جدید می‌خواند.</p>
+<h2 id="h5" dir="rtl">ترجمه یک نوع خاص از ترکیب‌سازی است. یک متن در یک زبان، یک دвер است که بیش از سالها قلم معمولی نمی‌توانند باشند. ترجمه این دвер را بدون حرکت ساختمان، بدون می‌تواند بزرگ کند و ترجمه خوب می‌تواند صدا اصلی را نگه دار کند و آن را در زبان جدید صحیح بگوید.</h2>
+<p dir="rtl">ترجمه یک نوع خاص از ترکیب‌سازی است. یک متن در یک زبان، یک دвер است که بیشتری از دیگران نمی‌توانند باشند. ترجمه این دвер را بدون حرکت ساختمان، بدون حرکت ساختمان، ارائه می‌دهد و ترجمه خوب این متن اصلی را در میان می‌گذارد و آن را در زبان جدیدی می‌خواند.</p>
+<h2 id="h6" dir="rtl">ماشین‌ها به کار می‌ریزند</h2>
+<p dir="rtl">مашنی‌های حاضر کار را با آن‌ها کنترل می‌کنند. یک مدل زبان بزرگ می‌تواند یک ترجمه را در ثوانی ایجاد کند، اما همچنین یک عدد ایجاد می‌کند، یک فصل را از جای خود برمی‌گرداند یا صدای یک متن را کاهش می‌دهد. سرعت بدون بررسی نیست چراکش؛ نویسندگی است. این استدلالی که ساختار مهم است. یک فصل، یک عنوان، یک کادر، یک جدول، یک پیوند: هر یک دارای یک کار است. سازگار کنید اجزای در ترتیب، عدد‌ها را دقیقاً به صورت نوشته بگذارید، فرمول‌ها را بدون تغییر بگذارید و مخاطب می‌تواند متنی که به آن رسیده است را می‌بیند.</p>
+<h2 id="h7" dir="rtl">چرا ساختار مهم است</h2>
+<p dir="rtl">این است دلیلی که ساختار مهم است. یک جمله، یک عنوان، یک کادر، یک پیوند: هر یک کاری دارد. اجزا را در ترتیب قرار دهید، اعداد را حفظ کنید، فرمول‌ها را ناخست رها کنید، و مخاطب می‌تواند مطمئن باشد که چیزی که به آن ارسال می‌شود، این است. هیچ کدام اینها را نیازی نیست. چه کسی به ورق، انرژی، مدل، ویرایش‌کننده پرداخته است. سوال نیست که هزینه وجود دارد، بلکه که ترکیبی که به آن خریداری می‌کند، بیشتر از هزینه است.</p>
+<h2 id="h8" dir="rtl">هیچ چیز نیست که نیازی به پرداخت نیست</h2>
+<p dir="rtl">هیچ چیز از اینها نیازی به حمله نیست. کسی برای کاغذ، الکتریسیت، مدل، و نگارشگر پرداخت. سوال نیست که هزینه وجود دارد، بلکه که ترکیبی که به ترکیب گذاشتن نقصان به ترکیب گذاشتن می‌ساز می‌کند ارزش بیشتر از هزینه دارد.</p>
+<h2 id="h9" dir="rtl">یک ماشین برای تبادل</h2>
+<p dir="rtl">یک موتور خیلی کوچک برای تبدیل نقص به ترکیب وجود داده است. هر کتاب در کنار کتابخانه، بسیاری از بارهای خرید خود را پرداخته است، زیرا یک نسخه می‌تواند یک مخاطبان را، سپس دیگر یک مخاطبان دیگر، سپس یک کلاس مدرسه، در سال‌ها مورد استفاده قرار بگیرد. فکر کنید در فعالیتی که معمولی است، که به چاپ است. یک شخص به دنبال یک عنوان می‌رود، آن را در خانه خود بگیرد، آن را با کمک کمی مطالعه کند و سپس آن را با چندین میل کشیده برگرداند. هیچ چیز نمی‌بندی می‌شود. تنها موردی که مورد نیاز است، توجه است و توجه، پس از ارائه، نمی‌تواند بازگردانده شود.</p>
+<h2 id="h10" dir="rtl">تعدادی یک نسخه</h2>
+<p dir="rtl">اینکه یک عمل معمولی از اجاره کتاب را ببینیم. یک فرد به دلیل اینکه به مکانیکی می‌ریزد، یک عنوان پیدا می‌کند، آن را بیرون می‌گیرد، آن را به خانه خود می‌گذارد، آن را به سرعت مطالعه می‌کند و آن را با چشمانی کمی تخریب می‌کند. هیچ چیز نمی‌بندد. تنها موردی که مورد نیاز است، توجه است و توجه، یکبار اعطای شده، نمی‌تواند بازگردانده شود.</p>
+</body>
+</html>

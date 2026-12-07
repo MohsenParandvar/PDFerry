@@ -6,7 +6,7 @@ style, cost estimate), translates with LLMs (Qwen first, provider-independent),
 validates every chunk, and generates a readable translated PDF with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
-**Phase 4 status:** quality control — rule checks + auto-retry + LLM reviewer + needs_review flow + retry + version history + golden-set evaluation. See `TODO.md`, `docs/phase-4-report.md`, `docs/`.
+**Phase 5 status:** reconstruction + RTL Persian/LTR output, embedded Vazirmatn, tables/figures/footnotes, TOC + page numbers, digit policy, Markdown + DOCX fallbacks, `build` + `run-all`. **Phase 4** QA/retry/review. See `docs/phase-5-report.md`.
 
 ## Requirements
 
@@ -77,8 +77,13 @@ pdferry prescan samples/golden/source/synthetic-golden-24p.pdf --no-llm --approv
 pdferry translate samples/golden/source/synthetic-golden-24p.pdf
 python scripts/evaluate_golden.py <data/<doc_id>> [--references samples/golden/references/manual] [--glossary samples/golden/glossary.csv]
 
-pdferry build     ...                                     # Phase 5
-pdferry run-all   <pdf> ...                               # Phase 5
+pdferry build <pdf>                                         # RTL Persian PDF; embedded Vazirmatn; TOC + page numbers
+pdferry build <pdf> --format markdown|docx|html             # fallbacks
+pdferry build <pdf> --digits persian                        # Persian digits; default Latin
+pdferry build <pdf> --ltr                                   # LTR output
+pdferry build <pdf> --no-toc --no-page-numbers              # disable
+pdferry build <pdf> --font-path fonts/Vazirmatn-Regular.ttf # custom embedded font
+pdferry run-all <pdf> [--no-llm] [--provider X] [--skip-glossary-approval] [--format pdf]
 ```
 
 ## Samples
