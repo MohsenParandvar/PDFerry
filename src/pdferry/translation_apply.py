@@ -168,6 +168,13 @@ def translate_for_pdf(
             json.dumps(tables_out, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
+        # Phase-4 QA: per-cell validation issues for tables (cell-by-cell; never as prose)
+        cells_needing_review = engine.table_cells_needs_review
+        report.table_cells_needs_review = len(cells_needing_review)
+        (output_dir / "table_cells_validation.json").write_text(
+            json.dumps(cells_needing_review, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
         totals = store.totals(doc_id)
         counts = store.counts_by_status(doc_id)
 

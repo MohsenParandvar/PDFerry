@@ -23,6 +23,11 @@ from .langdetect import (
 
 _SENTENCE_FINAL = set(".!?؟!。")  # Latin + Persian + CJK sentence endings
 _TRUNCATED_TRAILING = {",", ";", "،", "؛", ":", "-", "–", "—", "(", "[", "{", "«", "“", "‘", '"', "'", "…"}
+# abbreviations ending in '.' that don't end a sentence
+_ABBREVIATION_RE = re.compile(
+    r"\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|Fig|No|Inc|Ltd|Co|Corp|Mt|Rev|Hon|Gen|Col|Sgt|Capt)\.$",
+    re.IGNORECASE,
+)
 _CLOSING_QUOTES = set("\"'»”’)]}")
 
 _PLACEHOLDER_RE = re.compile(r"\[\[(TABLE|FORMULA|CODE|FIGURE)_(\d+)\]\]")
@@ -198,7 +203,10 @@ class TruncatedCheck(Validator):
                     check=self.name, message=f"output ends with trailing {last!r}; likely truncated"
                 )
             )
-        if _last_content_char(src) in _SENTENCE_FINAL and _last_content_char(out) not in _SENTENCE_FINAL:
+        source_terminal = _last_content_char(src) in _SENTENCE_FINAL and not _ABBREVIATION_RE.search(
+            src.rstrip()
+        )
+        if source_terminal and _last_content_char(out) not in _SENTENCE_FINAL:
             issues.append(
                 ValidationIssue(
                     check=self.name,

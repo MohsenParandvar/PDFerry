@@ -315,3 +315,20 @@ def test_per_document_validation_report_from_translate(tmp_path: Path, monkeypat
     assert hist[-1].status in (TranslationStatus.VALIDATED, TranslationStatus.APPROVED)
     _ = profile
     _ = va
+
+
+def test_table_cells_validation_tracked(tmp_path: Path) -> None:
+    """Per-cell validation failures in tables are recorded; nothing silently passes."""
+    from pdferry.models import Table
+
+    prov = SeqProvider(["ترجمه"])  # source number 42 would be dropped
+    table = Table.from_matrix([["Count 42"]])
+    with SQLiteTranslationStore(tmp_path / "t.db") as store:
+        eng = TranslationEngine(prov, _settings(PDFERRY_VALIDATION__MAX_RETRIES="0"), store, document_id="d")
+        out, n = eng.translate_table(table, element_id="t1", page_number=1)
+    _ = out
+    assert n == 1
+    assert eng.table_cells_needs_review, "cell validation failure recorded"
+    cell = eng.table_cells_needs_review[0]
+    assert cell["element_id"] == "t1"
+    assert "numbers_urls" in cell["checks_failed"]

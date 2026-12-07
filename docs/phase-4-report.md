@@ -53,7 +53,7 @@ See `docs/golden-baseline.md`. **Synthetic** baseline; **automatic checks**; **n
 ## How to run
 
 ```bash
-uv run pytest                       # 140 tests (was 80)
+uv run pytest                       # 141 tests (was 80)
 uv run ruff check .
 
 pdferry validate <pdf> [--no-llm-reviewer] [--checks ...] [--json]

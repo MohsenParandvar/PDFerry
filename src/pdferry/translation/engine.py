@@ -138,6 +138,7 @@ class TranslationReport(BaseModel):
     time_seconds: float = 0.0
     tables_translated: int = 0
     table_cells_translated: int = 0
+    table_cells_needs_review: int = 0  # per-cell validation failures; details in table_cells_validation.json
     ocr_errors_separate: int = 0  # from Phase-1; translation errors counted separately
     translation_errors: int = 0
     notes: list[str] = Field(default_factory=list)
@@ -192,6 +193,7 @@ class TranslationEngine:
         self.langs = settings.languages
         self.limiter = RateLimiter(settings.llm.rate_limit_rps)
         self.session_chunk_results: dict[str, ChunkResult] = {}
+        self.table_cells_needs_review: list[dict] = []
 
     # ---- single chunk ----
     def translate_chunk(
@@ -841,9 +843,29 @@ class TranslationEngine:
                     token_count=1,
                 )
                 res = self.translate_chunk(cell_chunk)
-                translated = res.translated_text or cell.text
+                if res.status == TranslationStatus.FAILED and not res.translated_text:
+                    translated = cell.text  # provider hard-failure -> keep original cell content
+                else:
+                    translated = res.translated_text or cell.text
                 new_cells.append(cell.model_copy(update={"text": translated}))
                 cells_translated += 1
+                # Phase-4 QA: per-cell validation is recorded; nothing silently passes.
+                if bool(self.settings.validation.enabled) and not res.validation_passed:
+                    self.table_cells_needs_review.append(
+                        {
+                            "element_id": element_id,
+                            "row": cell.row,
+                            "col": cell.col,
+                            "page_number": page_number,
+                            "source": cell.text,
+                            "translation": translated,
+                            "status": res.status.value,
+                            "checks_failed": res.validation_checks_failed,
+                            "checks_warnings": res.validation_checks_warnings,
+                            "issues": [i.model_dump(mode="json") for i in res.validation_issues],
+                            "llm_review": res.llm_review,
+                        }
+                    )
             new_rows.append(row.model_copy(update={"cells": new_cells}))
         return table.model_copy(update={"rows": new_rows}), cells_translated
 
