@@ -1,0 +1,70 @@
+{
+  "source": {
+    "path": "samples/benchmarks/synthetic-digital-10p.pdf",
+    "page_count": 10,
+    "text_chars": 5452,
+    "images": 0,
+    "source_numbers": 9,
+    "source_urls": 0,
+    "note": "rendering + retention metrics only; NO translation accuracy claim"
+  },
+  "outputs": {
+    "standard_phase5": {
+      "path": "/tmp/opencode/phase7-standard.pdf",
+      "exists": true,
+      "page_count": 3,
+      "output_size_bytes": 157902,
+      "text_chars": 6150,
+      "text_words": 1003,
+      "images": 0,
+      "fonts": [
+        "FJXULZ+Vazirmatn",
+        "JRLKGN+Noto-Sans-CJK-JP",
+        "LRHPRN+FreeSans",
+        "NXUPCO+Vazirmatn-Bold",
+        "XKQQSR+DejaVu-Sans",
+        "ZSQTMS+FreeSans-Semi-Bold"
+      ],
+      "vazirmatn_embedded": true,
+      "persian_letter_ratio": 0.9599,
+      "latin_letter_ratio": 0.0321,
+      "source_number_preservation_rate": 0.2222,
+      "source_number_total": 9,
+      "source_number_kept": 2,
+      "source_url_preservation_rate": null,
+      "source_url_total": 0,
+      "source_url_kept": 0
+    },
+    "layout_preserving_phase7": {
+      "path": "/tmp/opencode/phase7-layout.pdf",
+      "exists": true,
+      "page_count": 10,
+      "output_size_bytes": 256731,
+      "text_chars": 4401,
+      "text_words": 874,
+      "images": 0,
+      "fonts": [
+        "FJXULZ+Vazirmatn",
+        "JRLKGN+Noto-Sans-CJK-JP",
+        "LRHPRN+FreeSans",
+        "NXUPCO+Vazirmatn-Bold",
+        "ZSQTMS+FreeSans-Semi-Bold"
+      ],
+      "vazirmatn_embedded": true,
+      "persian_letter_ratio": 0.9926,
+      "latin_letter_ratio": 0.0,
+      "source_number_preservation_rate": 0.0,
+      "source_number_total": 9,
+      "source_number_kept": 0,
+      "source_url_preservation_rate": null,
+      "source_url_total": 0,
+      "source_url_kept": 0
+    },
+    "pdf2zh_baseline": null,
+    "babeldoc_baseline": null
+  },
+  "unavailable": {
+    "pdf2zh_baseline": "not provided; Phase-0 baseline could not produce output in sandbox; not downloaded",
+    "babeldoc_baseline": "not provided; Phase-0 baseline could not produce output in sandbox; not downloaded"
+  }
+}

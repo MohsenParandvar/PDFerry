@@ -47,7 +47,7 @@ def _document_dir(pdf: Path) -> tuple[str, Path]:
 def version() -> None:
     """Show version and active configuration summary."""
     s = settings()
-    typer.echo("pdferry 0.1.0 (Phase 6: full-scale validation + perf + docs)")
+    typer.echo("pdferry 0.1.0 (Phase 7: layout-preserving translation)")
     typer.echo(f"languages: {s.languages.source} -> {s.languages.target}")
     provider = s.llm.active_provider()
     typer.echo(f"llm provider: {s.llm.active} kind={provider.kind} model={provider.model}")
@@ -332,12 +332,18 @@ def build(
     font_family: str = typer.Option(None, "--font", help="font family; default output.font_family."),
     font_path: str = typer.Option(None, "--font-path", help="embed a specific TTF/OTF."),
     page_size: str = typer.Option(None, "--page-size", help="A4 | Letter ...; default output.page_size."),
+    min_font_scale: float = typer.Option(
+        0.55, "--min-font-scale", help="layout-pdf only: minimum auto-shrink scale before fallback."
+    ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
     """Reconstruct translated output: RTL/LTR HTML+CSS -> WeasyPrint PDF; Markdown + DOCX fallbacks.
 
     Headings, paragraphs, lists, footnotes, images + captions, tables (RTL column
     order); TOC; page numbers; digit policy; embedded Persian font + fallback.
+
+    Phase-7 optional `--format layout-pdf`: layout-preserving rendering in original
+    bboxes; per-block font/size/line-spacing; auto-shrink; per-page fallback.
     """
     from .reconstruction import reconstruct_document
 
@@ -356,33 +362,57 @@ def build(
         except Exception:
             document = None
 
-    if format.lower() in ("md", "markdown"):
+    fmt = format.lower()
+    layout_formats = {"layout-pdf", "layout", "preserve-layout", "layout-preserving", "layout_pdf"}
+    if fmt in ("md", "markdown"):
         suffix = ".md"
-    elif format.lower() == "docx":
+    elif fmt == "docx":
         suffix = ".docx"
-    elif format.lower() == "html":
+    elif fmt == "html":
         suffix = ".html"
     else:
         suffix = ".pdf"
-    output_path = Path(output) if output else out / f"translated{suffix}"
+    default_name = "translated-layout.pdf" if fmt in layout_formats else f"translated{suffix}"
+    output_path = Path(output) if output else out / default_name
 
     try:
-        result = reconstruct_document(
-            out,
-            document=document,
-            title=title,
-            output_path=output_path,
-            format=format,
-            settings=cfg,
-            rtl=rtl,
-            digit_policy=digits,
-            toc=toc,
-            page_numbers=page_numbers,
-            font_family=font_family,
-            font_path=font_path,
-            page_size=page_size,
-            output_dir=out,
-        )
+        if fmt in layout_formats:
+            from .reconstruction.layout_preserving import reconstruct_layout_document
+
+            result = reconstruct_layout_document(
+                out,
+                source_pdf=pdf_path,
+                document=document,
+                title=title,
+                output_path=output_path,
+                settings=cfg,
+                rtl=rtl,
+                digit_policy=digits,
+                toc=toc,
+                page_numbers=page_numbers,
+                font_family=font_family,
+                font_path=font_path,
+                page_size=page_size,
+                min_font_scale=min_font_scale,
+                output_dir=out,
+            )
+        else:
+            result = reconstruct_document(
+                out,
+                document=document,
+                title=title,
+                output_path=output_path,
+                format=format,
+                settings=cfg,
+                rtl=rtl,
+                digit_policy=digits,
+                toc=toc,
+                page_numbers=page_numbers,
+                font_family=font_family,
+                font_path=font_path,
+                page_size=page_size,
+                output_dir=out,
+            )
     except Exception as exc:
         s.error("build failed", extra={"error": str(exc)})
         raise typer.Exit(code=2) from exc
@@ -417,6 +447,24 @@ def build(
             "page_count",
             "html_path",
             "build_report_path",
+            "pages_total",
+            "pages_layout_rendered",
+            "pages_standard_fallback",
+            "pages_copied_untranslated",
+            "pages_failed_layout",
+            "pages_rendered",
+            "elements_layout_rendered",
+            "elements_fallback",
+            "elements_skipped_nonrenderable",
+            "elements_skipped_untranslated",
+            "blocks_with_font_info",
+            "blocks_with_line_spacing",
+            "images_preserved",
+            "images_total",
+            "auto_scaled_down",
+            "overflow_failed",
+            "layout_report_path",
+            "layout_info_path",
         ):
             typer.echo(f"{k}: {result.get(k)}")
 
@@ -429,11 +477,11 @@ def run_all(
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="bypass glossary gate."
     ),
-    format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx."),
+    format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx | layout-pdf."),
     output: str = typer.Option(None, "--output", help="output path."),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
-    """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5)"""
+    """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5+7 optional layout-pdf)"""
     cfg = settings()
     s = setup_logging(cfg)
     pdf_path = Path(pdf)
@@ -461,8 +509,6 @@ def run_all(
             skip_glossary_approval=skip_glossary_approval,
         )
 
-        from .reconstruction import reconstruct_document
-
         doc_id, out = _document_dir(pdf_path)
         document = None
         if (out / "elements.json").exists():
@@ -472,18 +518,35 @@ def run_all(
                 document = read_elements(out / "elements.json")
             except Exception:
                 document = None
-        suffix = {"md": ".md", "markdown": ".md", "docx": ".docx", "html": ".html"}.get(
-            format.lower(), ".pdf"
-        )
-        output_path = Path(output) if output else out / f"translated{suffix}"
-        results["build"] = reconstruct_document(
-            out,
-            document=document,
-            output_path=output_path,
-            format=format,
-            settings=cfg,
-            output_dir=out,
-        )
+
+        fmt = format.lower()
+        layout_formats = {"layout-pdf", "layout", "preserve-layout", "layout-preserving", "layout_pdf"}
+        suffix = {"md": ".md", "markdown": ".md", "docx": ".docx", "html": ".html"}.get(fmt, ".pdf")
+        default_name = "translated-layout.pdf" if fmt in layout_formats else f"translated{suffix}"
+        output_path = Path(output) if output else out / default_name
+
+        if fmt in layout_formats:
+            from .reconstruction.layout_preserving import reconstruct_layout_document
+
+            results["build"] = reconstruct_layout_document(
+                out,
+                source_pdf=pdf_path,
+                document=document,
+                output_path=output_path,
+                settings=cfg,
+                output_dir=out,
+            )
+        else:
+            from .reconstruction import reconstruct_document
+
+            results["build"] = reconstruct_document(
+                out,
+                document=document,
+                output_path=output_path,
+                format=format,
+                settings=cfg,
+                output_dir=out,
+            )
         results["document_id"] = doc_id
         results["output_path"] = results["build"].get("output_path", str(output_path))
     except Exception as exc:

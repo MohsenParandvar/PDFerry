@@ -109,6 +109,30 @@ translated cells), TOC, page numbers. **Mixed-direction** Persian + English + pu
 Untranslated chunks rendered from source + marked; `needs_review` marked. **No layout-preserving**
 (Phase 8).
 
+## 5b. Optional layout-preserving (Phase 7)
+
+```bash
+pdferry build <pdf> --format layout-pdf [--min-font-scale 0.55]
+pdferry run-all <pdf> --format layout-pdf
+```
+Uses original block bboxes; per-block original `font_name`, `font_size`, `line_spacing`; **PyMuPDF
+redaction + `insert_htmlbox`**; **RTL + LTR + mixed direction + embedded Vazirmatn + fallback**;
+**auto font shrink + overflow**; original image + line-art + image-position preservation. **Per-page
+fallback** to Phase-5 standard rendering when a page has multi-element chunks, missing per-element
+translation, too-small rects, overflow, or rendering failure; **original-copy last resort recorded**.
+
+**Eligible pages:** every renderable element on page has a single translated chunk; no multi-element
+chunks; renderable = headings/paragraphs/lists/footnotes/captions/references. **Not supported:**
+exact original typesetting, perfect multi-column, rotated, scanned-pixel text removal, in-table P7
+rendering, custom `font_path` embedding in layout mode, new TOC pages in layout mode, image editing.
+**Outputs** `layout.json`, `layout_report.json`, `translated-layout.pdf`.
+
+**Docker scaffolding** `docker-compose.layout.yml`, `Dockerfile`; `pull_policy: never`; **no Docker
+images downloaded.** `docker compose -f docker-compose.layout.yml config`.
+
+**Baseline** `scripts/compare_baseline.py`; optional `pdf2zh.pdf`, `babeldoc.pdf`; outputs not
+fabricated.
+
 ## 6. Full-scale + tuning (Phase 6)
 
 ```bash

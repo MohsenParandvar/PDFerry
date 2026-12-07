@@ -182,3 +182,19 @@ Short ADRs: decision, reason, alternatives. Append new ones; don't rewrite histo
 - **Tuning.** `scripts/tune_chunking.py`. Golden `samples/golden`. chunk 1000/1500/2000. On short synthetic, no discrimination. `chunks_total=48`, `token_avg=68.6`, `token_max=132`, `rechunk_stable_ids`. Prompt checks + glossary matching + injection + placeholders + number + URL + JSON. `evaluate_golden`. `chrf` + `comet` conditional. **No human refs; no real LLM A/B; no `translate.v2`; no claim.**
 - **User docs.** `docs/user-guide.md`; install; config; CLI; outputs; QA + review; RTL + fallbacks; scale; troubleshooting; honesty. `docs/phase-6-report.md`.
 - **NOT** Phase-7 infra; no Celery/Redis/PostgreSQL/MinIO/web. No new runtime dependency.
+
+## ADR-0025 Phase 7 changed: layout-preserving translation (not production infrastructure)
+- **Scope follows current `TODO.md`.** Phase-7 optional **layout-preserving**, not original roadmap §11 production infra. Production FastAPI/Celery/Redis/PostgreSQL/MinIO NOT implemented. User explicitly starts Phase-7 and **no Docker image downloads**.
+- **Renderer.** `reconstruction/layout_preserving.py`; `reconstruct_layout_document`. **CLI `pdferry build --format layout-pdf`; `run-all --format layout-pdf`.** `--min-font-scale`.
+- **Inputs + immutability.** `elements.json`, `translated_chunks.json`, `placeholders`, `translated_tables`, original PDF. No mutation. Output `translated-layout.pdf`. `layout.json`, `layout_report.json`.
+- **BBox.** `BBox` `x0/y0/x1/y1`; list; `_bbox_list`. `fitz.Rect`. `_rect`. Original page size. Original bboxes.
+- **Font + line-spacing.** `BlockLayout`; `font_name`, `font_size`, `line_spacing`, `line_spacing_pt`, `n_lines`, `n_spans`. Source block matching `_match_pdf_block`; `_font_info`; `_line_spacing`. Original font name recorded; render Persian `Vazirmatn`.
+- **Redact + insert.** `page.add_redact_annot`; `apply_redactions(images=PDF_REDACT_IMAGE_NONE, graphics=PDF_REDACT_LINE_ART_NONE, text=PDF_REDACT_TEXT_REMOVE)`. **Images + image positions + line art preserved.** `insert_htmlbox`. **RTL + LTR + mixed + embedded fonts.**
+- **Auto shrink + overflow.** `scale_low=min_font_scale`; output `scale`, `spare_height`; `auto_scaled_down`; `overflow_failed`. Failure `spare=-1`, `scale<min`, insert error.
+- **Renderable.** heading, paragraph, list_item, caption, footnote, reference. Lists + footnotes + captions in original rects. Tables/figures original + P5 fallback; no in-table P7.
+- **Per-page fallback.** Only render layout when **every renderable element on page has a single-element translation** + no multi-element chunks + insert/overflow success. `_render_standard_page`. Fallback original page copy last resort. Reasons recorded. `pages_standard_fallback`, `pages_failed_layout`, `pages_copied_untranslated`, `pages_layout_rendered`, `fallback_pages`. Nothing silently dropped.
+- **Placeholders + original content.** Strip `[[TABLE]] [[FORMULA]] [[CODE]] [[FIGURE]]` from replaced prose when originals remain. No silently inserting placeholder token.
+- **Digit policy + title.** latin|persian; P5.
+- **Docker.** `docker-compose.layout.yml`, `Dockerfile`. `pull_policy: never`. No images pulled; no `docker compose pull/up/build`. `docker compose config`. No secrets.
+- **Baseline.** `scripts/compare_baseline.py`. `docs/phase-7-layout-comparison.md`. `docs/phase-7-baseline-metrics.json`. **pdf2zh/BabelDOC** unavailable + not downloaded; no fabricated. Real synthetic sample + constructed per-element + unit.
+- **Real sample results.** synthetic-digital-10p; pages 10; layout rendered 0; fallback 10 on P3 multi-element + missing + P4; constructed per-element tests prove rendering. Honest.

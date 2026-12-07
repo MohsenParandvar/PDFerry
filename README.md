@@ -6,7 +6,7 @@ style, cost estimate), translates with LLMs (Qwen first, provider-independent),
 validates every chunk, and generates a readable translated PDF with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
-**Phase 5 status:** reconstruction + RTL Persian/LTR output, embedded Vazirmatn, tables/figures/footnotes, TOC + page numbers, digit policy, Markdown + DOCX fallbacks, `build` + `run-all`. **Phase 4** QA/retry/review. See `docs/phase-5-report.md`.
+**Phase 7 status:** optional **layout-preserving translation** (`--format layout-pdf`; original bboxes + fonts/size/line-spacing; auto-shrink; per-page standard fallback; image preservation; RTL/LTR; Docker scaffolding; baseline harness). **Phase 5** standard RTL + DOCX/Markdown; **Phase 4** QA; **Phase 6** full-scale. See `docs/phase-7-report.md`.
 
 ## Requirements
 
@@ -78,6 +78,8 @@ pdferry translate samples/golden/source/synthetic-golden-24p.pdf
 python scripts/evaluate_golden.py <data/<doc_id>> [--references samples/golden/references/manual] [--glossary samples/golden/glossary.csv]
 
 pdferry build <pdf>                                         # RTL Persian PDF; embedded Vazirmatn; TOC + page numbers
+pdferry build <pdf> --format layout-pdf                     # Phase-7 layout-preserving; original bboxes + auto-shrink
+pdferry build <pdf> --format layout-pdf --min-font-scale 0.5
 pdferry build <pdf> --format markdown|docx|html             # fallbacks
 pdferry build <pdf> --digits persian                        # Persian digits; default Latin
 pdferry build <pdf> --ltr                                   # LTR output
