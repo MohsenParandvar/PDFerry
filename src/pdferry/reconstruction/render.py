@@ -688,8 +688,6 @@ def render_markdown_document(
 
     out.append("</div>")
     body = "\n".join(out)
-    if rtl or digit_policy:
-        pass
     toc_md = (
         ("# فهرست مطالب\n\n" if rtl else "# Contents\n\n") + "\n".join(toc) + "\n\n---\n\n" if toc else ""
     )
