@@ -36,7 +36,7 @@
 **CLI**: `validate`, `retry`, `review`, `history`; `validate` `--no-llm-reviewer`, `--checks`, `--no-mark-status`, `--provider`, `--json`; `translate` report `validation_*`. `status`.
 
 **Golden set** (`samples/make_golden_set.py`, `samples/golden/`, `scripts/evaluate_golden.py`):
-- `samples/golden/source/synthetic-golden-24p.pdf` — **24-page clearly-labeled SYNTHETIC** (within 20-30); facts: numbers, URLs, lists, headings, placeholders references, chapter glossary terms; replace with curated real document
+- `samples/golden/source/synthetic-golden-24p.pdf` — **24-page clearly-labeled SYNTHETIC** (within 20-30); facts: numbers, URLs, lists, headings, chapter glossary terms; replace with curated real document. Synthetic source has no `[[TABLE_n]]` tokens; **placeholder integrity is proven by fault injection**, not by this golden source.
 - `references/manual/` — **empty**; human Persian references slots `<chunk_id>.txt` / `page_<n>.txt` / `manual.json`; **we do not fabricate manual references**
 - `references/checklists/` — auto per-page checklists; not accuracy references
 - `glossary.csv`, `manifest.json`, `README.md`
