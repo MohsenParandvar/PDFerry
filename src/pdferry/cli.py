@@ -47,7 +47,7 @@ def _document_dir(pdf: Path) -> tuple[str, Path]:
 def version() -> None:
     """Show version and active configuration summary."""
     s = settings()
-    typer.echo("pdferry 0.1.0 (Phase 1: analysis + extraction)")
+    typer.echo("pdferry 0.1.0 (Phase 3: translation engine + RTL spike)")
     typer.echo(f"languages: {s.languages.source} -> {s.languages.target}")
     provider = s.llm.active_provider()
     typer.echo(f"llm provider: {s.llm.active} kind={provider.kind} model={provider.model}")
