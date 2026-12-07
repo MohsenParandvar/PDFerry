@@ -1,0 +1,11 @@
+source,target,type,do_not_translate,frequency,note,approved
+library,کتابخانه,terminology,false,1,golden,true
+reader,خواننده,terminology,false,1,golden,true
+glossary,واژه‌نامه,terminology,false,1,golden,true
+validation,اعتبارسنجی,terminology,false,1,golden,true
+placeholder,نگهدارنده,terminology,false,1,golden,true
+translation,ترجمه,terminology,false,1,golden,true
+chapter,فصل,terminology,false,1,golden,true
+appendix,پیوست,terminology,false,1,golden,true
+PyMuPDF,PyMuPDF,proper_noun,true,1,golden,true
+URL,URL,proper_noun,true,1,golden,true

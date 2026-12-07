@@ -154,6 +154,32 @@ class StorageConfig(BaseModel):
     translations_dirname: str = "translations"
 
 
+class ValidationConfig(BaseModel):
+    """Phase-4 QA: rule checks + auto-retry + LLM reviewer + needs_review flow."""
+
+    enabled: bool = True
+    max_retries: int = 2  # auto-retries per chunk after failed validation (in addition to provider retries)
+    escalate_provider: str | None = None  # optional stronger provider profile for the last retry
+    llm_reviewer: bool = True  # LLM reviewer runs on flagged chunks only
+    checks: list[str] = Field(
+        default_factory=lambda: [
+            "empty",
+            "truncated",
+            "length_ratio",
+            "placeholders",
+            "numbers_urls",
+            "structure",
+            "language",
+            "glossary_compliance",
+            "script_mixing",
+        ]
+    )
+    length_ratio_min: float = 0.3
+    length_ratio_max: float = 3.0
+    length_ratio_min_source_chars: int = 50
+    script_mixing_warn_ratio: float = 0.35
+
+
 class Settings(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     languages: LanguagesConfig = Field(default_factory=LanguagesConfig)
@@ -163,6 +189,7 @@ class Settings(BaseModel):
     extraction: ExtractionConfig = Field(default_factory=ExtractionConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
 
     # Non-field extra info about where this config came from (not user-settable).
     config_path: str | None = None

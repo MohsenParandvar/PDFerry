@@ -1,0 +1,32 @@
+{
+  "page": 7,
+  "title": "Chapter 7: Golden Section 7",
+  "numbers": [
+    "1997",
+    "21",
+    "7.50",
+    "7"
+  ],
+  "urls": [
+    "https://example.com/golden/7"
+  ],
+  "list_items": [
+    "Register online with a valid card",
+    "Choose up to 21 books for pickup",
+    "Return loans within 7 weeks",
+    "Report damaged pages to staff"
+  ],
+  "glossary_source_terms": [
+    "library",
+    "reader",
+    "glossary",
+    "validation",
+    "placeholder",
+    "translation",
+    "chapter",
+    "appendix",
+    "PyMuPDF",
+    "URL"
+  ],
+  "synthetic": true
+}

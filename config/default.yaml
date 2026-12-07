@@ -97,3 +97,15 @@ output:
 storage:
   sqlite_filename: translations.db
   translations_dirname: translations   # versioned JSON store alongside SQLite
+
+# --- Quality control (Phase 4) ---
+validation:
+  enabled: true
+  max_retries: 2                 # auto-retries per chunk after failed validation (in addition to provider retries)
+  escalate_provider: null        # optional name of a stronger llm provider profile for the last retry
+  llm_reviewer: true             # LLM reviewer runs on flagged chunks only
+  checks: [empty, truncated, length_ratio, placeholders, numbers_urls, structure, language, glossary_compliance, script_mixing]
+  length_ratio_min: 0.3
+  length_ratio_max: 3.0
+  length_ratio_min_source_chars: 50
+  script_mixing_warn_ratio: 0.35

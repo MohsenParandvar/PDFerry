@@ -84,6 +84,31 @@ def translate_for_pdf(
         settings = settings.model_copy(deep=True)
         settings.llm.two_pass_refine = two_pass_refine
 
+    # ---- Phase-4 QA wiring: escalation provider + LLM reviewer ----
+    validation_on = bool(settings.validation.enabled)
+    escalation_provider = None
+    reviewer = None
+    if validation_on and settings.validation.escalate_provider:
+        esc_profile = settings.llm.active_provider(settings.validation.escalate_provider)
+        escalation_provider = OpenAICompatibleTranslationProvider(
+            esc_profile,
+            temperature=settings.llm.temperature,
+            timeout=settings.llm.timeout_seconds,
+            max_retries=settings.llm.max_retries,
+            json_mode=settings.llm.json_mode,
+            name=esc_profile.kind,
+        )
+    if validation_on and settings.validation.llm_reviewer:
+        from .validation import OpenAICompatibleReviewer
+
+        reviewer = OpenAICompatibleReviewer(
+            provider_profile,
+            timeout=settings.llm.timeout_seconds,
+            max_retries=min(2, max(1, settings.llm.max_retries)),
+            json_mode=settings.llm.json_mode,
+            prompt_version=provider_profile.prompt_version,
+        )
+
     storage_dir = output_dir / settings.storage.translations_dirname
     storage_dir.mkdir(parents=True, exist_ok=True)
     db_path = output_dir / settings.storage.sqlite_filename
@@ -111,6 +136,8 @@ def translate_for_pdf(
             glossary=glossary,
             cache=_make_cache(output_dir),
             model_name=f"{provider_profile.kind}:{provider_profile.model}",
+            escalation_provider=escalation_provider,
+            reviewer=reviewer,
         )
         _results, report = engine.translate_document(
             chunks,
@@ -182,6 +209,29 @@ def translate_for_pdf(
     report_dict["output_dir"] = str(output_dir)
     # separate error counters (OCR vs translation)
     report_dict["translation_error_count"] = report.translation_errors
+
+    # ---- Phase-4 QA: per-chunk + per-document validation report ----
+    if validation_on:
+        from .validation_apply import validate_for_pdf
+
+        validation_report = validate_for_pdf(
+            pdf=Path(pdf),
+            settings=settings,
+            provider_name=provider_name,
+            in_memory_results=engine.session_chunk_results,
+            mark_status=False,
+            output_dir=output_dir,
+        )
+        report_dict["validation_enabled"] = True
+        report_dict["validation_report_path"] = str(output_dir / "validation_report.json")
+        report_dict["validation_chunks_passed"] = validation_report.get("chunks_passed", 0)
+        report_dict["validation_chunks_needs_review"] = validation_report.get("chunks_needs_review", 0)
+        report_dict["validation_chunks_failed"] = validation_report.get("chunks_failed", 0)
+        report_dict["validation_chunks_flagged"] = validation_report.get("chunks_flagged", 0)
+        report_dict["validation_issues_total"] = validation_report.get("issues_total", 0)
+    else:
+        report_dict["validation_enabled"] = False
+
     (output_dir / TRANSLATION_REPORT_FILENAME).write_text(
         json.dumps(report_dict, ensure_ascii=False, indent=2), encoding="utf-8"
     )

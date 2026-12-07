@@ -1,0 +1,10 @@
+{
+  "n_pages": 24,
+  "source_pdf": "samples/golden/source/synthetic-golden-24p.pdf",
+  "source": "synthetic (generated; clearly labeled; not real benchmark)",
+  "references_manual_dir": "references/manual",
+  "references_checklists_dir": "references/checklists",
+  "glossary_csv": "glossary.csv",
+  "language_pair": "English -> Persian",
+  "golden_set_goal": "20-30 pages; human Persian references needed for full accuracy scoring"
+}

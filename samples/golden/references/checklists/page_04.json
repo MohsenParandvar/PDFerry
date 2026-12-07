@@ -1,0 +1,32 @@
+{
+  "page": 4,
+  "title": "Chapter 4: Golden Section 4",
+  "numbers": [
+    "1994",
+    "12",
+    "4.50",
+    "4"
+  ],
+  "urls": [
+    "https://example.com/golden/4"
+  ],
+  "list_items": [
+    "Register online with a valid card",
+    "Choose up to 12 books for pickup",
+    "Return loans within 4 weeks",
+    "Report damaged pages to staff"
+  ],
+  "glossary_source_terms": [
+    "library",
+    "reader",
+    "glossary",
+    "validation",
+    "placeholder",
+    "translation",
+    "chapter",
+    "appendix",
+    "PyMuPDF",
+    "URL"
+  ],
+  "synthetic": true
+}

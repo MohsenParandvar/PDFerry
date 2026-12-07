@@ -47,7 +47,7 @@ def _document_dir(pdf: Path) -> tuple[str, Path]:
 def version() -> None:
     """Show version and active configuration summary."""
     s = settings()
-    typer.echo("pdferry 0.1.0 (Phase 3: translation engine + RTL spike)")
+    typer.echo("pdferry 0.1.0 (Phase 4: quality control + retry + review)")
     typer.echo(f"languages: {s.languages.source} -> {s.languages.target}")
     provider = s.llm.active_provider()
     typer.echo(f"llm provider: {s.llm.active} kind={provider.kind} model={provider.model}")
@@ -265,10 +265,56 @@ def translate(
 
 
 @app.command()
-def validate() -> None:
-    """Re-run validation / LLM review on stored translations. (Phase 4)"""
-    setup_logging(settings())
-    _not_implemented("validate", 4)
+def validate(
+    pdf: str,
+    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    no_llm_reviewer: bool = typer.Option(
+        False, "--no-llm-reviewer", help="skip LLM reviewer on flagged chunks."
+    ),
+    checks: list[str] = typer.Option(None, "--checks", help="limit checks (repeatable; comma-separated ok)."),  # noqa: B008
+    no_mark_status: bool = typer.Option(
+        False, "--no-mark-status", help="don't append VALIDATED/NEEDS_REVIEW version rows."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Re-run rule checks + LLM reviewer on stored translations; write validation_report.json. (Phase 4)"""
+    from .validation_apply import validate_for_pdf
+
+    cfg = settings()
+    s = setup_logging(cfg)
+    check_list: list[str] | None = None
+    if checks:
+        check_list = [part.strip() for c in checks for part in c.split(",") if part.strip()]
+    try:
+        report = validate_for_pdf(
+            pdf=Path(pdf),
+            settings=cfg,
+            provider_name=provider,
+            check_llm_reviewer=not no_llm_reviewer,
+            checks=check_list,
+            mark_status=not no_mark_status,
+        )
+    except Exception as exc:
+        s.error("validate failed", extra={"error": str(exc)})
+        raise typer.Exit(code=2) from exc
+    if json_output:
+        typer.echo(json.dumps(report, ensure_ascii=False))
+    else:
+        for k in (
+            "document_id",
+            "chunks_total",
+            "chunks_passed",
+            "chunks_needs_review",
+            "chunks_failed",
+            "chunks_flagged",
+            "chunks_with_warnings",
+            "chunks_without_translation",
+            "issues_total",
+            "issues_by_check",
+            "retries_total",
+        ):
+            typer.echo(f"{k}: {report.get(k)}")
+        typer.echo(f"validation_report.json written for {report.get('document_id')}")
 
 
 @app.command()
@@ -303,10 +349,196 @@ def status(
 
 
 @app.command()
-def retry() -> None:
-    """Selective re-translation by chunk/page/chapter. (Phase 4)"""
-    setup_logging(settings())
-    _not_implemented("retry", 4)
+def retry(
+    pdf: str,
+    chunk_id: list[str] = typer.Option(  # noqa: B008
+        None, "--chunk-id", help="re-translate these chunk ids (repeatable; comma-separated ok)."
+    ),
+    page: list[int] = typer.Option(None, "--page", help="re-translate chunks covering this page number."),  # noqa: B008
+    chapter: list[str] = typer.Option(None, "--chapter", help="re-translate chunks in this chapter."),  # noqa: B008
+    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    skip_glossary_approval: bool = typer.Option(
+        False, "--skip-glossary-approval", help="bypass glossary gate."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Selective re-translation by chunk / page / chapter; re-validate; append versions. (Phase 4)
+
+    With no selector, re-translate chunks in `needs_review` / `failed`.
+    """
+    from .validation_apply import retry_for_pdf
+
+    cfg = settings()
+    s = setup_logging(cfg)
+    try:
+        result = retry_for_pdf(
+            pdf=Path(pdf),
+            settings=cfg,
+            chunk_ids=chunk_id,
+            pages=page,
+            chapters=chapter,
+            provider_name=provider,
+            skip_glossary_approval=skip_glossary_approval,
+        )
+    except Exception as exc:
+        s.error("retry failed", extra={"error": str(exc)})
+        raise typer.Exit(code=2) from exc
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        for k in (
+            "document_id",
+            "chunks_selected",
+            "retried_validated",
+            "retried_translated",
+            "retried_needs_review",
+            "retried_failed",
+            "retries",
+        ):
+            typer.echo(f"{k}: {result.get(k)}")
+        typer.echo(f"validation_report_path: {result.get('validation_report_path')}")
+
+
+# ---------------------------------------------------------------- needs_review
+
+review_app = typer.Typer(
+    name="review", help="needs_review flow: export, import corrections, approve.", no_args_is_help=True
+)
+app.add_typer(review_app, name="review")
+
+
+@review_app.command("export")
+def review_export(
+    pdf: str,
+    output: str = typer.Option(
+        None, "--output", help="export file path; default <doc>/needs_review_export.json."
+    ),
+    no_failed: bool = typer.Option(False, "--no-failed", help="only needs_review; exclude failed."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Export needs_review (+failed) chunks: source, current output, issues, page/chapter."""
+    from .validation_apply import export_needs_review
+
+    cfg = settings()
+    setup_logging(cfg)
+    result = export_needs_review(
+        pdf=Path(pdf),
+        settings=cfg,
+        output_path=Path(output) if output else None,
+        include_failed=not no_failed,
+    )
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        typer.echo(f"document_id: {result['document_id']}")
+        typer.echo(f"n_items: {result['n_items']}")
+        typer.echo(f"export_path: {result['export_path']}")
+        for item in result["items"][:50]:
+            checks = ",".join(item.get("checks_failed") or []) or "-"
+            typer.echo(
+                f"- {item['chunk_id']}  [{item['status']}] pages={item.get('page_range') or '-'} "
+                f"chapter={(item.get('chapter') or '-')!s} checks={checks}"
+            )
+
+
+@review_app.command("import")
+def review_import(
+    pdf: str,
+    corrections_file: str = typer.Argument(..., help="JSON file: [{'chunk_id':..., 'correction':...}]"),
+    approve: bool = typer.Option(False, "--approve", help="mark imported+validated chunks approved."),
+    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Import corrected translations for flagged chunks; re-validate; (optionally) mark approved."""
+    from .validation_apply import import_corrections
+
+    cfg = settings()
+    setup_logging(cfg)
+    result = import_corrections(
+        pdf=Path(pdf),
+        settings=cfg,
+        corrections_path=Path(corrections_file),
+        provider_name=provider,
+        mark_approved=approve,
+    )
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        typer.echo(f"document_id: {result['document_id']}")
+        typer.echo(f"n_applied: {result['n_applied']}")
+        typer.echo(f"n_rejected: {result['n_rejected']}")
+        for r in result["rejected"][:20]:
+            typer.echo(f"rejected: {r}")
+        for v in result["validation"][:20]:
+            typer.echo(
+                f"- {v['chunk_id']}: {'pass' if v['passed'] else 'fail'} "
+                f"status={v['status']} version={v['version']}"
+            )
+
+
+@review_app.command("approve")
+def review_approve(
+    pdf: str,
+    chunk_id: list[str] = typer.Option(None, "--chunk-id", help="approve these chunks (repeatable)."),  # noqa: B008
+    all_flagged: bool = typer.Option(
+        False, "--all-flagged", help="approve all needs_review/failed/validated chunks."
+    ),
+    approve_all: bool = typer.Option(False, "--all", help="approve every chunk with a translation."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Mark chunks `approved` (human sign-off); append-only version; nothing overwritten."""
+    from .validation_apply import mark_approved
+
+    cfg = settings()
+    setup_logging(cfg)
+    result = mark_approved(
+        pdf=Path(pdf),
+        settings=cfg,
+        chunk_ids=chunk_id,
+        approve_all_flagged=all_flagged,
+        approve_all=approve_all,
+    )
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        typer.echo(f"document_id: {result['document_id']}")
+        typer.echo(f"n_approved: {result['n_approved']}")
+        for cid in result["approved"][:50]:
+            typer.echo(f"approved: {cid}")
+        for s in result["skipped"][:20]:
+            typer.echo(f"skipped: {s}")
+
+
+# ---------------------------------------------------------------------- history
+
+
+@app.command()
+def history(
+    pdf: str,
+    chunk_id: str = typer.Argument(..., help="chunk id to inspect."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Version history browsing for one chunk (append-only; nothing rewritten). (Phase 4)"""
+    from .validation_apply import history_for_chunk
+
+    cfg = settings()
+    setup_logging(cfg)
+    result = history_for_chunk(pdf=Path(pdf), settings=cfg, chunk_id=chunk_id)
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        typer.echo(f"document_id: {result['document_id']}")
+        typer.echo(f"chunk_id: {result['chunk_id']}")
+        typer.echo(f"n_versions: {result.get('n_versions', 0)}")
+        for v in result["versions"]:
+            err = (v.get("error") or "")[:120]
+            printable = (v.get("translated_text") or "")[:160].replace("\n", " ")
+            typer.echo(
+                f"v{v['version']:>3} {v['status']:<12} retry={v['retry_count']} "
+                f"created={v['created_at']} model={v.get('model') or '-'}" + (f" error={err}" if err else "")
+            )
+            if printable:
+                typer.echo(f"      {printable}")
 
 
 if __name__ == "__main__":  # pragma: no cover

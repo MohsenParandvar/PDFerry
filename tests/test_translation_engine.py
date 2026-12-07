@@ -46,7 +46,14 @@ def _chunk(cid: str, text: str, **kw) -> Chunk:
 
 
 def _settings():
-    return load_settings(environ={"PDFERRY_LLM__MAX_RETRIES": "1", "PDFERRY_LLM__CONCURRENCY": "1"})
+    return load_settings(
+        environ={
+            "PDFERRY_LLM__MAX_RETRIES": "1",
+            "PDFERRY_LLM__CONCURRENCY": "1",
+            # Phase-3 tests target provider/resume mechanics; Phase-4 validation tested separately
+            "PDFERRY_VALIDATION__ENABLED": "false",
+        }
+    )
 
 
 def test_source_hash_includes_prompt_and_glossary_version() -> None:

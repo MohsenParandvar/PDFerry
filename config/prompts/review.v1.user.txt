@@ -1,0 +1,12 @@
+{context_block}{failed_checks_block}{glossary_block}
+
+Chunk id: {chunk_id}
+Source ({source_language}):
+
+{source_text}
+
+Translation ({target_language}):
+
+{translation}
+
+Review the translation against the source. Return ONLY the JSON verdict.

@@ -1,0 +1,1 @@
+AUTO-GENERATED fact checklists per synthetic page. These are NOT human Persian references; they let the evaluation score checklist compliance (numbers, URLs, list counts, placeholders, glossary) when full human references are unavailable.

@@ -6,7 +6,7 @@ style, cost estimate), translates with LLMs (Qwen first, provider-independent),
 validates every chunk, and generates a readable translated PDF with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
-**Phase 3 status:** translation engine + early RTL spike. See `TODO.md` and `docs/`.
+**Phase 4 status:** quality control — rule checks + auto-retry + LLM reviewer + needs_review flow + retry + version history + golden-set evaluation. See `TODO.md`, `docs/phase-4-report.md`, `docs/`.
 
 ## Requirements
 
@@ -60,11 +60,25 @@ pdferry translate <pdf> --provider secondary --two-pass-refine --skip-glossary-a
 pdferry status    <pdf>                 # per-chunk status + totals from SQLite
 python scripts/compare_models.py <pdf>  # Qwen vs second (non-Qwen) provider
 python scripts/rtl_spike.py <data/<doc>> --out out.pdf [--digits latin|persian]   # early RTL spike
-pdferry validate  ...
-pdferry build     ...
-pdferry run-all   <pdf> ...
-pdferry status    ...
-pdferry retry     ...
+# Phase 4: quality control
+pdferry validate <pdf>                                    # rule checks + LLM reviewer on flagged; validation_report.json
+pdferry validate <pdf> --no-llm-reviewer --checks empty,truncated,placeholders,numbers_urls,structure,language
+pdferry retry   <pdf> [--chunk-id X] [--page N] [--chapter NAME]   # selective re-translation + re-validation
+pdferry retry   <pdf>                                     # re-translate needs_review + failed
+pdferry review  export  <pdf> [--output FILE]             # needs_review + failed -> JSON (source, output, issues)
+pdferry review  import  <pdf> corrections.json [--approve]  # import corrected translations; re-validate
+pdferry review  approve <pdf> [--chunk-id X ...] [--all-flagged] [--all]   # mark approved
+pdferry history <pdf> <chunk_id>                          # version history browsing (append-only)
+pdferry status  <pdf>
+
+# Golden set (Phase 4 evaluation)
+python samples/make_golden_set.py                         # synthetic 24p + scaffolding (human refs slots)
+pdferry prescan samples/golden/source/synthetic-golden-24p.pdf --no-llm --approve
+pdferry translate samples/golden/source/synthetic-golden-24p.pdf
+python scripts/evaluate_golden.py <data/<doc_id>> [--references samples/golden/references/manual] [--glossary samples/golden/glossary.csv]
+
+pdferry build     ...                                     # Phase 5
+pdferry run-all   <pdf> ...                               # Phase 5
 ```
 
 ## Samples
