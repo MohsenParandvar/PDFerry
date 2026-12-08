@@ -9,4 +9,3 @@ logs/
 .ruff_cache/
 dist/
 build/
-uv.lock
