@@ -742,3 +742,29 @@ def test_img_src_blocks_missing_and_external_paths(tmp_path) -> None:
     # external URLs are blocked
     assert _img_src("https://example.com/x.png", tmp_path) == ""
     assert _img_src("http://example.com/x.png", tmp_path) == ""
+
+def test_docx_pstyle_before_bidi_and_illegal_xml_chars_stripped(tmp_path) -> None:
+    doc_dir = tmp_path / "doc"
+    doc_dir.mkdir()
+    bad = "Hello\x0bWorld"
+    (doc_dir / "elements.json").write_text(
+        json.dumps({"pages":[{"page_number":1,"elements":[{"id":"h1","type":"heading","text":bad,"page_number":1,"order":0,"level":1}]}]})
+    )
+    (doc_dir / "translated_chunks.json").write_text(
+        json.dumps([{"chunk_id":"c1","kind":"heading","element_ids":["h1"],"translated_text":bad,"status":"validated"}])
+    )
+    (doc_dir / "placeholders.json").write_text(json.dumps({"placeholders":[]}))
+    (doc_dir / "translated_tables.json").write_text("[]")
+
+    from pdferry.reconstruction.render import render_docx_document
+    out = tmp_path / "out.docx"
+    render_docx_document(doc_dir, out, rtl=True)
+
+    import zipfile
+    with zipfile.ZipFile(out) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+
+    assert "<w:pStyle" in xml
+    assert xml.index("<w:pStyle") < xml.index("<w:bidi/>")
+    assert "\x0b" not in xml
+    assert "HelloWorld" in xml

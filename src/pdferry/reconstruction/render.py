@@ -761,16 +761,31 @@ def render_markdown_document(
 
 # -------------------------------------------------------------------- DOCX
 def _docx_escape(text: str) -> str:
-    return html.escape(text, quote=True)
+    # Strip illegal XML 1.0 control chars (keep tab, newline, carriage return)
+    cleaned = "".join(
+        ch
+        for ch in str(text)
+        if ch in ("\t", "\n", "\r")
+        or (0x20 <= ord(ch) <= 0xD7FF)
+        or (0xE000 <= ord(ch) <= 0xFFFD)
+        or (0x10000 <= ord(ch) <= 0x10FFFF)
+    )
+    return html.escape(cleaned, quote=True)
 
 
 def _docx_para(text: str, *, style: str | None = None, rtl: bool = True) -> str:
-    ppr = "<w:pPr><w:bidi/></w:pPr>" if rtl else ""
     pstyle = f'<w:pStyle w:val="{style}"/>' if style else ""
-    if pstyle:
-        ppr = (ppr[: -len("</w:pPr>")] + pstyle + "</w:pPr>") if ppr else f"<w:pPr>{pstyle}</w:pPr>"
+    bidi = "<w:bidi/>" if rtl else ""
+    ppr_parts = pstyle + bidi
+    ppr = f"<w:pPr>{ppr_parts}</w:pPr>" if ppr_parts else ""
     rpr = "<w:rPr><w:rtl/></w:rPr>" if rtl else ""
-    return "<w:p>" + ppr + "<w:r>" + rpr + f'<w:t xml:space="preserve">{_docx_escape(text)}</w:t></w:r></w:p>'
+    return (
+        "<w:p>"
+        + ppr
+        + "<w:r>"
+        + rpr
+        + f'<w:t xml:space="preserve">{_docx_escape(text)}</w:t></w:r></w:p>'
+    )
 
 
 def _docx_table(rows: list[list[str]], *, rtl: bool = True) -> str:
