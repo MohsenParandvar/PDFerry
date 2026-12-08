@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 
 import yaml
@@ -117,6 +118,13 @@ class Glossary(BaseModel):
         return out
 
     def matching(self, text: str) -> list[GlossaryTerm]:
-        """Terms that appear (case-insensitive substring) in `text`. (Phase 3 glossary injection.)"""
-        low = text.casefold()
-        return [t for t in self.terms if t.source.casefold() in low]
+        """Terms that appear in `text` (case-insensitive, word-boundary match)."""
+        out: list[GlossaryTerm] = []
+        for t in self.terms:
+            src = t.source.strip()
+            if not src:
+                continue
+            pattern = re.compile(r"(?<!\w)" + re.escape(src) + r"(?!\w)", re.IGNORECASE)
+            if pattern.search(text):
+                out.append(t)
+        return out

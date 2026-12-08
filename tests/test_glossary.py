@@ -58,3 +58,13 @@ def test_matching() -> None:
     m = g.matching("The LIBRARY is open; ask ACME.")
     assert {t.source for t in m} == {"library", "ACME"}
     assert g.matching("nothing here") == []
+
+def test_matching_uses_word_boundaries() -> None:
+    g = Glossary(
+        version=1,
+        source_language="English",
+        target_language="Persian",
+        terms=[GlossaryTerm(source="AI", target="هوش مصنوعی", approved=True)],
+    )
+    assert g.matching("maintain the system") == []
+    assert {t.source for t in g.matching("use AI tools")} == {"AI"}
