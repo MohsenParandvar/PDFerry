@@ -137,3 +137,16 @@ def test_non_prose_not_translatable_and_not_in_prose() -> None:
     ]
     chunks, _ = chunk_document(_doc(els), target_tokens=1000, max_tokens=2000)
     assert "x+1" not in "\n".join(c.source_text for c in chunks)
+
+
+def test_translatable_false_prose_element_is_skipped() -> None:
+    els = [
+        _el("p1", ElementType.PARAGRAPH, "keep me", order=0),
+        _el("p2", ElementType.PARAGRAPH, "DO NOT TRANSLATE", order=1, translatable=False),
+        _el("p3", ElementType.PARAGRAPH, "keep me too", order=2),
+    ]
+    chunks, _ = chunk_document(_doc(els), target_tokens=1000, max_tokens=2000)
+    joined = "\n".join(c.source_text for c in chunks)
+    assert "keep me" in joined
+    assert "keep me too" in joined
+    assert "DO NOT TRANSLATE" not in joined

@@ -216,7 +216,7 @@ def chunk_document(
             continue
 
         # skip non-translatable types entirely (headers/footers removed earlier; safety)
-        if et in SKIP_TYPES or (not el.translatable and et not in PROSE_TYPES):
+        if et in SKIP_TYPES or not el.translatable:
             i += 1
             continue
 
