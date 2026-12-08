@@ -676,3 +676,69 @@ def test_docx_persian_digits_do_not_break_placeholders(tmp_path):
     assert "TABLE_۱" not in xml
     assert "[[TABLE_1]]" not in xml
     assert "A" in xml
+
+def test_render_sanitizes_css_tokens_and_missing_font_path(tmp_path) -> None:
+    doc_dir = tmp_path / "doc"
+    doc_dir.mkdir()
+    (doc_dir / "elements.json").write_text(
+        json.dumps(
+            {
+                "pages": [
+                    {
+                        "page_number": 1,
+                        "elements": [
+                            {
+                                "id": "e1",
+                                "type": "paragraph",
+                                "text": "Hello",
+                                "page_number": 1,
+                                "order": 0,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+    (doc_dir / "translated_chunks.json").write_text(
+        json.dumps(
+            [
+                {
+                    "chunk_id": "c1",
+                    "kind": "prose",
+                    "element_ids": ["e1"],
+                    "translated_text": "سلام",
+                    "status": "validated",
+                }
+            ]
+        )
+    )
+    (doc_dir / "placeholders.json").write_text(json.dumps({"placeholders": []}))
+    (doc_dir / "translated_tables.json").write_text("[]")
+    from pdferry.reconstruction.render import BuildReport, render_html_document
+
+    report = BuildReport()
+    html_out = render_html_document(
+        doc_dir,
+        rtl=True,
+        digit_policy="latin",
+        font_family='Bad";@import url(https://evil);x',
+        font_path=str(tmp_path / "nope.ttf"),
+        page_size="A4; } body { background: url(https://evil)",
+        report=report,
+    )
+    assert "https://evil" not in html_out
+    assert "@import" not in html_out
+    assert "A4" in html_out
+    assert any("font_path not found" in n for n in report.notes)
+
+
+def test_img_src_blocks_missing_and_external_paths(tmp_path) -> None:
+    from pdferry.reconstruction.render import _img_src
+
+    # missing paths must not leak raw filesystem paths into HTML
+    assert _img_src("../../secret.png", tmp_path) == ""
+    assert _img_src(str(tmp_path / "missing.png"), tmp_path) == ""
+    # external URLs are blocked
+    assert _img_src("https://example.com/x.png", tmp_path) == ""
+    assert _img_src("http://example.com/x.png", tmp_path) == ""

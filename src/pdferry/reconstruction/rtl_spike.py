@@ -30,14 +30,20 @@ def apply_digit_policy(text: str, policy: str = "latin") -> str:
 def _css(font_family: str, font_path: str | None, rtl: bool) -> str:
     font_face = ""
     if font_path:
-        font_face = f'@font-face {{ font-family: "{font_family}"; src: url("{Path(font_path).as_uri()}"); }}'
+        font_path_resolved = Path(font_path).resolve()
+        if font_path_resolved.exists():
+            safe_family = str(font_family).replace('"', "").replace("'", "").replace(";", "").replace("}", "")
+            font_face = (
+                f'@font-face {{ font-family: "{safe_family}"; src: url("{font_path_resolved.as_uri()}"); }}'
+            )
     direction = "rtl" if rtl else "ltr"
+    safe_family = str(font_family).replace('"', "").replace("'", "").replace(";", "").replace("}", "")
     return f"""
     {font_face}
     @page {{ size: A4; margin: 20mm; }}
     body {{
       direction: {direction};
-      font-family: "{font_family}", {_FALLBACK_FONTS};
+      font-family: "{safe_family}", {_FALLBACK_FONTS};
       line-height: 1.7;
       font-size: 11pt;
     }}
@@ -78,6 +84,29 @@ def chunks_to_html(
 <body>{body}</body></html>"""
 
 
+def _safe_url_fetcher(url: str, *args, **kwargs):
+    if not (str(url).startswith("file:") or str(url).startswith("data:")):
+        raise ValueError(f"blocked external URL: {url!r}")
+    try:
+        from weasyprint.urls import default_url_fetcher as _default  # type: ignore[attr-defined]
+
+        return _default(url, *args, **kwargs)
+    except Exception:
+        pass
+    try:
+        from weasyprint import default_url_fetcher as _default  # type: ignore[attr-defined]
+
+        return _default(url, *args, **kwargs)
+    except Exception:
+        pass
+    try:
+        from weasyprint import URLFetcher  # type: ignore[attr-defined]
+    except Exception:
+        from weasyprint.urls import URLFetcher  # type: ignore[attr-defined]
+
+    return URLFetcher().fetch(url)
+
+
 def render_rough_persian_pdf(
     translated_chunks: list[dict],
     output_path: Path,
@@ -104,7 +133,7 @@ def render_rough_persian_pdf(
     )
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    HTML(string=html_doc).write_pdf(str(output_path))
+    HTML(string=html_doc, url_fetcher=_safe_url_fetcher).write_pdf(str(output_path))
     return output_path
 
 

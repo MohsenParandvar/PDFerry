@@ -206,21 +206,67 @@ def _render_text(text: str, ctx: RenderContext, *, kind: str = "prose", css_clas
 
 
 # ------------------------------------------------------------------ images
-def _img_src(image_path: str, document_dir: Path) -> str:
-    p = Path(image_path)
-    candidates = [p, document_dir / image_path, document_dir.parent / image_path, REPO_ROOT / image_path]
+def _safe_css_token(value: str, *, default: str, allow_spaces: bool = False) -> str:
+    raw = str(value or "").strip()
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    if allow_spaces:
+        allowed.add(" ")
+    cleaned = "".join(ch for ch in raw if ch in allowed).strip()
+    return cleaned or default
+
+
+def _resolve_local_image(image_path: str, document_dir: Path) -> Path | None:
+    raw = str(image_path).strip()
+    if not raw:
+        return None
+    # block URL-like sources; only local file paths are allowed
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw):
+        return None
+    p = Path(raw)
+    candidates = [p, document_dir / p, document_dir.parent / p, REPO_ROOT / p]
     for c in candidates:
         try:
-            if c.exists():
-                return c.resolve().as_uri()
+            resolved = c.resolve()
+            if resolved.exists() and resolved.is_file():
+                return resolved
         except Exception:
             continue
-    return html.escape(image_path)
+    return None
+
+
+def _img_src(image_path: str, document_dir: Path) -> str:
+    resolved = _resolve_local_image(image_path, document_dir)
+    if resolved is not None:
+        return resolved.as_uri()
+    # missing/unsafe: do not emit raw filesystem paths into HTML
+    return ""
 
 
 def _image_exists(image_path: str, document_dir: Path) -> bool:
-    p = Path(image_path)
-    return any(c.exists() for c in (p, document_dir / p, document_dir.parent / p, REPO_ROOT / p))
+    return _resolve_local_image(image_path, document_dir) is not None
+
+
+def _safe_url_fetcher(url: str, *args, **kwargs):
+    if not (str(url).startswith("file:") or str(url).startswith("data:")):
+        raise ValueError(f"blocked external URL: {url!r}")
+    try:
+        from weasyprint.urls import default_url_fetcher as _default  # type: ignore[attr-defined]
+
+        return _default(url, *args, **kwargs)
+    except Exception:
+        pass
+    try:
+        from weasyprint import default_url_fetcher as _default  # type: ignore[attr-defined]
+
+        return _default(url, *args, **kwargs)
+    except Exception:
+        pass
+    try:
+        from weasyprint import URLFetcher  # type: ignore[attr-defined]
+    except Exception:
+        from weasyprint.urls import URLFetcher  # type: ignore[attr-defined]
+
+    return URLFetcher().fetch(url)
 
 
 def _render_figure(el: dict, ctx: RenderContext) -> str:
@@ -240,11 +286,14 @@ def _render_figure(el: dict, ctx: RenderContext) -> str:
     if image_path:
         src = _img_src(image_path, ctx.document_dir)
         alt = html.escape(str(el.get("caption") or caption or ""))
-        inner.append(f'<img src="{src}" alt="{alt}">')
-        if ctx.report:
-            ctx.report.figures_rendered += 1
-        if not _image_exists(image_path, ctx.document_dir) and ctx.report:
-            ctx.report.figures_missing_image += 1
+        if src:
+            inner.append(f'<img src="{src}" alt="{alt}">')
+            if ctx.report:
+                ctx.report.figures_rendered += 1
+        else:
+            if ctx.report:
+                ctx.report.figures_missing_image += 1
+            inner.append('<span class="no-image">[image not available]</span>')
     else:
         if ctx.report:
             ctx.report.figures_missing_image += 1
@@ -514,15 +563,19 @@ def render_html_document(
 
     # --- CSS ---
     css = (TEMPLATES_DIR / "print.css").read_text(encoding="utf-8")
-    regular = Path(font_path) if font_path else REPO_ROOT / "fonts" / "Vazirmatn-Regular.ttf"
+    safe_page_size = _safe_css_token(page_size, default="A4", allow_spaces=True)
+    safe_family = _safe_css_token(font_family or "Vazirmatn", default="Vazirmatn", allow_spaces=True)
+    if font_path:
+        regular = Path(font_path).resolve()
+        if not regular.exists():
+            if ctx.report:
+                ctx.report.notes.append(f"font_path not found: {font_path}; using fallback fonts")
+            regular = REPO_ROOT / "fonts" / "Vazirmatn-Regular.ttf"
+    else:
+        regular = REPO_ROOT / "fonts" / "Vazirmatn-Regular.ttf"
     bold = REPO_ROOT / "fonts" / "Vazirmatn-SemiBold.ttf"
-    if not regular.exists() and not font_path:
-        # fall back silently to system fonts; CSS fallback chain covers it
-        pass
     regular_uri = regular.resolve().as_uri() if regular.exists() else ""
     bold_uri = bold.resolve().as_uri() if bold.exists() else regular_uri
-    font_family_css = font_family or "Vazirmatn"
-    safe_family = font_family_css.replace('"', "'")
     counter_style = "persian" if digit_policy == "persian" else "decimal"
     if page_numbers:
         page_number_rules = (
@@ -548,7 +601,7 @@ def render_html_document(
         css.replace("@@FONT_REGULAR_URI@@", regular_uri_repl)
         .replace("@@FONT_BOLD_URI@@", bold_uri_repl)
         .replace("@@FONT_FAMILY@@", f'"{safe_family}"')
-        .replace("@@PAGE_SIZE@@", page_size)
+        .replace("@@PAGE_SIZE@@", safe_page_size)
         .replace("@@COUNTER_STYLE@@", counter_style)
         .replace("@@PAGE_NUMBER_RULES@@", page_number_rules)
         .replace("@@DIR@@", "rtl" if rtl else "ltr")
@@ -992,7 +1045,7 @@ def reconstruct_document(
             from weasyprint import HTML
         except Exception as exc:
             raise RuntimeError(f"WeasyPrint not available: {exc}") from exc
-        HTML(filename=str(html_path)).write_pdf(str(output_path))
+        HTML(filename=str(html_path), url_fetcher=_safe_url_fetcher).write_pdf(str(output_path))
         report.output_path = str(output_path)
         try:
             import pymupdf
