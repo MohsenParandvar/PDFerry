@@ -49,9 +49,11 @@ def test_verify_llm_call_against_mock(tmp_path: Path) -> None:
     try:
         env = {
             "PATH": "/usr/bin:/bin",
-            "PDFERRY_LLM__PROVIDERS__QWEN__BASE_URL": f"http://127.0.0.1:{port}/v1",
-            "PDFERRY_LLM__PROVIDERS__QWEN__MODEL": "mock-model",
-            "PDFERRY_QWEN_API_KEY": "test-secret-key",
+            "PDFERRY_LLM__ACTIVE": "openai-compatible",
+            "PDFERRY_LLM__PROVIDERS__OPENAI-COMPATIBLE__BASE_URL": f"http://127.0.0.1:{port}/v1",
+            "PDFERRY_LLM__PROVIDERS__OPENAI-COMPATIBLE__MODEL": "mock-model",
+            "PDFERRY_LLM__PROVIDERS__OPENAI-COMPATIBLE__API_KEY_ENV": "PDFERRY_MOCK_API_KEY",
+            "PDFERRY_MOCK_API_KEY": "test-secret-key",
             "PYTHONPATH": str(REPO_ROOT / "src"),
         }
         result = subprocess.run(

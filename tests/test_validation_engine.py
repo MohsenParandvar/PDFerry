@@ -273,7 +273,7 @@ def test_per_document_validation_report_from_translate(tmp_path: Path, monkeypat
             "output_price_per_1m": 0.0,
         },
     )()
-    monkeypatch.setattr(ta, "OpenAICompatibleTranslationProvider", lambda *a, **kw: provider)
+    monkeypatch.setattr(ta, "create_translation_provider", lambda *a, **kw: provider)
     monkeypatch.setattr(ta.settings if hasattr(ta, "settings") else ta, "x", None, raising=False)
 
     # use validate path directly on a store we control (faster than full translate)

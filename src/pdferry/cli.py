@@ -29,6 +29,22 @@ def settings() -> Settings:
     return load_settings()
 
 
+def _settings_with_llm_overrides(
+    *,
+    model: str | None = None,
+    base_url: str | None = None,
+) -> Settings:
+    """Apply ad-hoc CLI model/base-url overrides without touching config files."""
+    cfg = settings()
+    if model or base_url:
+        cfg.llm = cfg.llm.model_copy(deep=True)
+        if model:
+            cfg.llm.model = model
+        if base_url:
+            cfg.llm.base_url = base_url
+    return cfg
+
+
 def _not_implemented(command: str, phase: int) -> None:
     typer.echo(f"command '{command}' is not implemented yet; it lands in Phase {phase} (see TODO.md).")
     raise typer.Exit(code=2)
@@ -50,7 +66,9 @@ def version() -> None:
     typer.echo("pdferry 0.1.0 (Phase 7: layout-preserving translation)")
     typer.echo(f"languages: {s.languages.source} -> {s.languages.target}")
     provider = s.llm.active_provider()
-    typer.echo(f"llm provider: {s.llm.active} kind={provider.kind} model={provider.model}")
+    typer.echo(
+        f"llm provider: {s.llm.provider or s.llm.active} kind={provider.kind} model={provider.model}"
+    )
     typer.echo(f"extractor: {s.extraction.extractor}")
     typer.echo(f"config: {s.config_path}")
 
@@ -153,7 +171,11 @@ def prescan(
     no_llm: bool = typer.Option(
         False, "--no-llm", help="do not call an LLM; use heuristics only (recorded)."
     ),
-    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    provider: str = typer.Option(
+        None, "--provider", help="provider profile or kind (e.g. ollama|deepseek|anthropic|openai)."
+    ),
+    model: str = typer.Option(None, "--model", help="override the model id for this run."),
+    base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     extractor: str = typer.Option(
         None, "--extractor", help="override extractor if elements.json must be built."
     ),
@@ -162,7 +184,7 @@ def prescan(
     """Pre-scan: stats+token+cost, glossary, summaries, style; pause for glossary approval. (Phase 2)"""
     from .prescan_apply import run_prescan_for_pdf
 
-    cfg = settings()
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg)
     result = run_prescan_for_pdf(
         pdf=Path(pdf),
@@ -211,8 +233,10 @@ def prescan(
 def translate(
     pdf: str,
     provider: str = typer.Option(
-        None, "--provider", help="LLM provider profile (default llm.active; e.g. qwen|secondary)."
+        None, "--provider", help="provider profile or kind (default llm.active; e.g. ollama|deepseek)."
     ),
+    model: str = typer.Option(None, "--model", help="override the model id for this run."),
+    base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="explicitly bypass glossary approval gate."
     ),
@@ -222,7 +246,7 @@ def translate(
     """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
     from .translation_apply import translate_for_pdf
 
-    cfg = settings()
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg)
     try:
         report = translate_for_pdf(
@@ -267,7 +291,9 @@ def translate(
 @app.command()
 def validate(
     pdf: str,
-    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    provider: str = typer.Option(None, "--provider", help="provider profile or kind."),
+    model: str = typer.Option(None, "--model", help="override the model id for this run."),
+    base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     no_llm_reviewer: bool = typer.Option(
         False, "--no-llm-reviewer", help="skip LLM reviewer on flagged chunks."
     ),
@@ -280,7 +306,7 @@ def validate(
     """Re-run rule checks + LLM reviewer on stored translations; write validation_report.json. (Phase 4)"""
     from .validation_apply import validate_for_pdf
 
-    cfg = settings()
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg)
     check_list: list[str] | None = None
     if checks:
@@ -472,7 +498,9 @@ def build(
 @app.command(name="run-all")
 def run_all(
     pdf: str,
-    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    provider: str = typer.Option(None, "--provider", help="provider profile or kind."),
+    model: str = typer.Option(None, "--model", help="override the model id for this run."),
+    base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     no_llm: bool = typer.Option(False, "--no-llm", help="prescan without LLM."),
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="bypass glossary gate."
@@ -482,7 +510,7 @@ def run_all(
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
     """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5+7 optional layout-pdf)"""
-    cfg = settings()
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg)
     pdf_path = Path(pdf)
     results: dict = {}
@@ -590,7 +618,9 @@ def retry(
     ),
     page: list[int] = typer.Option(None, "--page", help="re-translate chunks covering this page number."),  # noqa: B008
     chapter: list[str] = typer.Option(None, "--chapter", help="re-translate chunks in this chapter."),  # noqa: B008
-    provider: str = typer.Option(None, "--provider", help="LLM provider profile name."),
+    provider: str = typer.Option(None, "--provider", help="provider profile or kind."),
+    model: str = typer.Option(None, "--model", help="override the model id for this run."),
+    base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="bypass glossary gate."
     ),
@@ -602,7 +632,7 @@ def retry(
     """
     from .validation_apply import retry_for_pdf
 
-    cfg = settings()
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg)
     try:
         result = retry_for_pdf(

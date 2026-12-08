@@ -5,8 +5,8 @@ Rules:
   the YAML config file (repo-root `config/default.yaml`) or environment variables.
 - Secrets are read ONLY from environment variables, never from the YAML file.
 - Env prefix: ``PDFERRY_``. Nested keys use ``__`` as delimiter, e.g.
-  ``PDFERRY_LLM__PROVIDERS__QWEN__MODEL=qwen-max``. Values that look like
-  JSON are parsed as JSON; ``null``/``true``/``false``/numbers are coerced.
+  ``PDFERRY_LLM__PROVIDERS__OLLAMA__MODEL=translategemma:4b``. Values that look
+  like JSON are parsed as JSON; ``null``/``true``/``false``/numbers are coerced.
 """
 
 from __future__ import annotations
@@ -91,7 +91,14 @@ class ProviderProfile(BaseModel):
 
 
 class LLMConfig(BaseModel):
-    active: str = "qwen"
+    # `active` selects one of the named profiles below. `provider`/`model`/
+    # `base_url`/`api_key_env` are optional convenience overrides that keep the
+    # common case simple: provider=ollama, model=translategemma:4b.
+    active: str = "ollama"
+    provider: str | None = None
+    model: str | None = None
+    base_url: str | None = None
+    api_key_env: str | None = None
     temperature: float = 0.2
     max_retries: int = 3
     timeout_seconds: float = 120.0
@@ -105,10 +112,31 @@ class LLMConfig(BaseModel):
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
     def active_provider(self, name: str | None = None) -> ProviderProfile:
-        key = name or self.active
+        """Return the selected profile with optional simple overrides applied.
+
+        The selector may be a profile name or a provider kind (for example
+        ``provider=deepseek`` finds the ``deepseek`` profile). Convenience
+        overrides never mutate the stored profiles.
+        """
+        key = name or self.provider or self.active
         if key not in self.providers:
-            raise KeyError(f"unknown LLM provider profile {key!r}; known: {sorted(self.providers)}")
-        return self.providers[key]
+            matching = [n for n, p in self.providers.items() if p.kind.lower() == key.lower()]
+            if matching:
+                key = matching[0]
+            else:
+                raise KeyError(
+                    f"unknown LLM provider profile {key!r}; known profiles: {sorted(self.providers)}; "
+                    "set llm.provider/llm.model or add a profile."
+                )
+        profile = self.providers[key]
+        updates: dict[str, Any] = {}
+        if self.model:
+            updates["model"] = self.model
+        if self.base_url:
+            updates["base_url"] = self.base_url
+        if self.api_key_env:
+            updates["api_key_env"] = self.api_key_env
+        return profile.model_copy(update=updates) if updates else profile
 
 
 class ChunkingConfig(BaseModel):

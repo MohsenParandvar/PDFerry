@@ -18,9 +18,12 @@ services:
       PDFERRY_LANGUAGES__TARGET: Persian
       PDFERRY_LANGUAGES__TARGET_CODE: fa
       # LLM keys are NOT hard-coded. Set in your shell / .env; never commit secrets.
-      PDFERRY_QWEN_API_KEY: ${PDFERRY_QWEN_API_KEY:-}
-      PDFERRY_LLM__PROVIDERS__QWEN__BASE_URL: ${PDFERRY_LLM__PROVIDERS__QWEN__BASE_URL:-}
-      PDFERRY_LLM__PROVIDERS__QWEN__MODEL: ${PDFERRY_LLM__PROVIDERS__QWEN__MODEL:-}
+      PDFERRY_LLM__PROVIDER: ${PDFERRY_LLM__PROVIDER:-ollama}
+      PDFERRY_LLM__MODEL: ${PDFERRY_LLM__MODEL:-translategemma:4b}
+      PDFERRY_LLM__PROVIDERS__OLLAMA__BASE_URL: ${PDFERRY_LLM__PROVIDERS__OLLAMA__BASE_URL:-http://host.docker.internal:11434}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - ./samples:/data/samples:ro
       - ./data:/data/data

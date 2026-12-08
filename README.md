@@ -2,8 +2,9 @@
 
 AI-powered PDF translation pipeline. Takes a large PDF (text-based, scanned, or hybrid),
 extracts immutable structured content, pre-scans the whole document (glossary, summaries,
-style, cost estimate), translates with LLMs (Qwen first, provider-independent),
-validates every chunk, and generates a readable translated PDF with correct RTL support.
+style, cost estimate), translates with LLMs (Ollama, Anthropic, DeepSeek, OpenAI, or any
+OpenAI-compatible server), validates every chunk, and generates a readable translated PDF
+with correct RTL support.
 
 **Default language pair: English -> Persian (configurable).**
 **Phase 7 status:** optional **layout-preserving translation** (`--format layout-pdf`; original bboxes + fonts/size/line-spacing; auto-shrink; per-page standard fallback; image preservation; RTL/LTR; Docker scaffolding; baseline harness). **Phase 5** standard RTL + DOCX/Markdown; **Phase 4** QA; **Phase 6** full-scale. See `docs/phase-7-report.md`.
@@ -43,6 +44,39 @@ uv sync --extra reconstruction  # WeasyPrint
 cp .env.example .env   # fill in your keys; never commit .env
 ```
 
+### Providers and models
+
+`llm.provider` selects a provider kind/profile and `llm.model` sets the model id. The
+default is a local Ollama profile, but no provider or model is forced in code.
+
+| Provider | Set | API key env | Default base URL |
+|---|---|---|---|
+| Ollama (local) | `provider=ollama` | optional `OLLAMA_API_KEY` | `http://127.0.0.1:11434` |
+| Anthropic Claude | `provider=anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com` |
+| DeepSeek | `provider=deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1` |
+| OpenAI | `provider=openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| OpenAI-compatible | `provider=openai-compatible` | optional | configurable |
+
+Minimal switching:
+
+```bash
+# Ollama: just pick the model you pulled
+PDFERRY_LLM__PROVIDER=ollama PDFERRY_LLM__MODEL=translategemma:4b pdferry translate doc.pdf
+
+# DeepSeek
+PDFERRY_LLM__PROVIDER=deepseek PDFERRY_LLM__MODEL=deepseek-chat \
+  DEEPSEEK_API_KEY=sk-... pdferry translate doc.pdf
+
+# Anthropic
+PDFERRY_LLM__PROVIDER=anthropic PDFERRY_LLM__MODEL=claude-sonnet-4-5 \
+  ANTHROPIC_API_KEY=sk-ant-... pdferry translate doc.pdf
+```
+
+The same can be set in `config/default.yaml` (`llm.provider`, `llm.model`) or as CLI
+flags: `--provider`, `--model`, `--base-url`. API keys are **only** read from
+environment variables. Profiles in `config/default.yaml` can be edited or added; the
+application never hard-codes a model name.
+
 ## CLI
 
 MVP commands (Phase 0 scaffold; implemented per phase in `TODO.md`):
@@ -56,9 +90,11 @@ pdferry prescan   <pdf>                 # Phase 2: stats+token+cost, glossary, s
 pdferry prescan   <pdf> --approve        # approve generated glossary (writes marker); translation waits for this
 pdferry prescan   <pdf> --skip-glossary-approval --no-llm [--provider NAME] [--extractor NAME] [--json]
 pdferry translate <pdf>                 # Phase 3: provider-independent, glossary, TM, cache, checkpoint+resume
-pdferry translate <pdf> --provider secondary --two-pass-refine --skip-glossary-approval [--json]
+pdferry translate <pdf> --provider ollama --model translategemma:4b --skip-glossary-approval [--json]
+pdferry translate <pdf> --provider deepseek --model deepseek-chat [--json]
+pdferry translate <pdf> --provider anthropic --model claude-sonnet-4-5 [--json]
 pdferry status    <pdf>                 # per-chunk status + totals from SQLite
-python scripts/compare_models.py <pdf>  # Qwen vs second (non-Qwen) provider
+python scripts/compare_models.py <pdf> [--providers ollama,deepseek]   # compare any two profiles
 python scripts/rtl_spike.py <data/<doc>> --out out.pdf [--digits latin|persian]   # early RTL spike
 # Phase 4: quality control
 pdferry validate <pdf>                                    # rule checks + LLM reviewer on flagged; validation_report.json

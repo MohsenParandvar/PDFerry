@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..config import REPO_ROOT, ProviderProfile
 from ..llm import LLMUnavailable, OpenAICompatibleChat, parse_json_object
+from ..llm_providers import ChatClient, create_chat_client
 from .base import ValidationIssue
 
 REVIEW_CHECKS = (
@@ -179,23 +180,22 @@ def parse_review_verdict(content: str, *, model: str | None = None) -> LLMReview
     )
 
 
-class OpenAICompatibleReviewer:
-    """LLM reviewer over an OpenAI-compatible provider (same provider profiles)."""
+class ChatReviewer:
+    """LLM reviewer over the common chat interface (any provider)."""
 
-    name = "openai-compatible-reviewer"
+    name = "llm-reviewer"
 
     def __init__(
         self,
-        profile: ProviderProfile,
+        chat: ChatClient,
         *,
-        timeout: float = 120.0,
-        max_retries: int = 2,
+        profile: ProviderProfile | None = None,
         json_mode: bool = True,
         prompt_version: str = "v1",
         temperature: float = 0.1,
     ) -> None:
-        self.profile = profile
-        self.chat = OpenAICompatibleChat(profile, timeout=timeout, max_retries=max_retries)
+        self.chat = chat
+        self.profile = profile or chat.profile
         self.json_mode = json_mode
         self.prompt_version = prompt_version
         self.temperature = temperature
@@ -234,7 +234,7 @@ class OpenAICompatibleReviewer:
                 issues=[ValidationIssue(check="llm_review", message="reviewer call failed")],
                 reviewer_error=f"reviewer unavailable: {exc}",
                 model=self.chat.model,
-                provider=self.name,
+                provider=self.chat.name,
             )
         latency = time.monotonic() - t0
         verdict = parse_review_verdict(result.content, model=result.model)
@@ -246,8 +246,53 @@ class OpenAICompatibleReviewer:
         verdict.cost_usd = (
             result.input_tokens / 1_000_000 * in_price + result.output_tokens / 1_000_000 * out_price
         )
-        verdict.provider = self.name
+        verdict.provider = self.chat.name
         return verdict
+
+
+class OpenAICompatibleReviewer(ChatReviewer):
+    """Backward-compatible reviewer bound to an OpenAI-compatible endpoint."""
+
+    name = "openai-compatible-reviewer"
+
+    def __init__(
+        self,
+        profile: ProviderProfile,
+        *,
+        timeout: float = 120.0,
+        max_retries: int = 2,
+        json_mode: bool = True,
+        prompt_version: str = "v1",
+        temperature: float = 0.1,
+    ) -> None:
+        chat = OpenAICompatibleChat(profile, timeout=timeout, max_retries=max_retries)
+        super().__init__(
+            chat,
+            profile=profile,
+            json_mode=json_mode,
+            prompt_version=prompt_version,
+            temperature=temperature,
+        )
+
+
+def create_reviewer(
+    profile: ProviderProfile,
+    *,
+    timeout: float = 120.0,
+    max_retries: int = 2,
+    json_mode: bool = True,
+    prompt_version: str = "v1",
+    temperature: float = 0.1,
+) -> ChatReviewer:
+    """Create a reviewer using the provider kind selected by `profile`."""
+    chat = create_chat_client(profile, timeout=timeout, max_retries=max_retries)
+    return ChatReviewer(
+        chat,
+        profile=profile,
+        json_mode=json_mode,
+        prompt_version=prompt_version,
+        temperature=temperature,
+    )
 
 
 def verdict_to_json(verdict: LLMReviewVerdict) -> str:

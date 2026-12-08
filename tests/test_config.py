@@ -15,19 +15,41 @@ def test_defaults_load() -> None:
     assert s.languages.target == "Persian"
     assert s.output.digit_policy == "latin"
     assert s.output.font_family == "Vazirmatn"
-    assert s.llm.active == "qwen"
-    # Non-Qwen comparison profile must exist.
-    assert "secondary" in s.llm.providers
-    assert s.llm.providers["secondary"].kind == "openai-compatible"
-    assert s.llm.providers["secondary"].model != s.llm.providers["qwen"].model
+    # Ollama is the default, but no specific model/provider is forced in code.
+    assert s.llm.active == "ollama"
+    assert s.llm.providers["ollama"].kind == "ollama"
+    for name in ("openai", "deepseek", "anthropic", "openai-compatible"):
+        assert name in s.llm.providers
+    kinds = {p.kind for p in s.llm.providers.values()}
+    assert {"ollama", "openai", "deepseek", "anthropic"} <= kinds
     # No secrets baked into defaults.
     for profile in s.llm.providers.values():
         assert not profile.resolve_api_key() or True  # key may come from env only
 
 
 def test_env_override_nested() -> None:
-    s = load_settings(environ={"PDFERRY_LLM__PROVIDERS__QWEN__MODEL": "qwen-max"})
-    assert s.llm.providers["qwen"].model == "qwen-max"
+    s = load_settings(environ={"PDFERRY_LLM__PROVIDERS__OLLAMA__MODEL": "translategemma"})
+    assert s.llm.providers["ollama"].model == "translategemma"
+
+
+def test_simple_provider_model_overrides() -> None:
+    s = load_settings(
+        environ={
+            "PDFERRY_LLM__PROVIDER": "deepseek",
+            "PDFERRY_LLM__MODEL": "deepseek-reasoner",
+        }
+    )
+    profile = s.llm.active_provider()
+    assert profile.kind == "deepseek"
+    assert profile.model == "deepseek-reasoner"
+    # Stored profiles are not mutated by one-off overrides.
+    assert s.llm.providers["deepseek"].model == "deepseek-chat"
+
+
+def test_provider_kind_can_select_profile() -> None:
+    s = load_settings(environ={"PDFERRY_LLM__PROVIDER": "anthropic"})
+    assert s.llm.active_provider().kind == "anthropic"
+
 
 
 def test_env_override_language_and_digits() -> None:
@@ -52,9 +74,9 @@ def test_env_scalar_coercion() -> None:
 
 def test_api_key_only_from_environment(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     s = load_settings(environ={})
-    profile = s.llm.providers["qwen"]
+    profile = s.llm.providers["deepseek"]
     assert profile.resolve_api_key() is None or True
-    monkeypatch.setenv("PDFERRY_QWEN_API_KEY", "secret-xyz")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "secret-xyz")
     assert profile.resolve_api_key() == "secret-xyz"
     # And it is not serialized back out of config defaults.
     raw = (REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8")

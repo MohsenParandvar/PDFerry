@@ -18,11 +18,11 @@ from .config import Settings
 from .prescan import Glossary
 from .prescan.prescan import GLOSSARY_FILENAME, STYLE_FILENAME
 from .storage import SQLiteTranslationStore, StoredTranslation, TranslationStatus
-from .translation import OpenAICompatibleTranslationProvider, TranslationEngine, TranslationProvider
+from .translation import TranslationEngine, TranslationProvider, create_translation_provider
 from .translation.engine import ChunkResult
 from .translation_apply import GlossaryNotApproved, _document_dir, _load_chunks, _load_or_extract
 from .validation.base import ValidationIssue
-from .validation.llm_reviewer import LLMReviewVerdict, OpenAICompatibleReviewer
+from .validation.llm_reviewer import ChatReviewer, LLMReviewVerdict, create_reviewer
 from .validation.report import (
     NEEDS_REVIEW_EXPORT_FILENAME,
     VALIDATION_REPORT_FILENAME,
@@ -80,7 +80,7 @@ def _context(chunk: Chunk, settings: Settings, glossary: Glossary | None) -> dic
 
 def _make_provider(settings: Settings, provider_name: str | None = None) -> tuple[TranslationProvider, Any]:
     profile = settings.llm.active_provider(provider_name)
-    provider = OpenAICompatibleTranslationProvider(
+    provider = create_translation_provider(
         profile,
         temperature=settings.llm.temperature,
         timeout=settings.llm.timeout_seconds,
@@ -99,11 +99,11 @@ def _make_escalation_provider(settings: Settings) -> TranslationProvider | None:
     return provider
 
 
-def _make_reviewer(settings: Settings, provider_name: str | None = None) -> OpenAICompatibleReviewer | None:
+def _make_reviewer(settings: Settings, provider_name: str | None = None) -> ChatReviewer | None:
     if not settings.validation.llm_reviewer:
         return None
     profile = settings.llm.active_provider(provider_name)
-    return OpenAICompatibleReviewer(
+    return create_reviewer(
         profile,
         timeout=settings.llm.timeout_seconds,
         max_retries=min(2, max(1, settings.llm.max_retries)),

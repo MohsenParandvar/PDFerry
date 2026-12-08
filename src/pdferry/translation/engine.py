@@ -613,7 +613,8 @@ class TranslationEngine:
                 )
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
-                if retry_count >= max_retries:
+                # Missing key/model, unknown provider kind, etc. cannot improve on retry.
+                if retry_count >= max_retries or getattr(exc, "retryable", True) is False:
                     return ChunkResult(
                         chunk_id=cid,
                         status=TranslationStatus.FAILED,

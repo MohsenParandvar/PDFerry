@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Model comparison on a sample (roadmap §8.5; TODO P3). Qwen vs second non-Qwen provider.
+"""Compare any two configured provider profiles on the same sample.
 
-Runs the SAME sample through two provider profiles into separate output dirs and
-reports tokens/cost/latency + flags. Requires both providers reachable; otherwise
-records which is unavailable (never fabricates output). Usage:
-  python scripts/compare_models.py <pdf> [--chunks N]
+Runs the SAME document through the selected profiles into separate output dirs and
+reports tokens/cost/latency + flags. Requires the providers to be reachable;
+otherwise records which one is unavailable (never fabricates output).
+
+Usage:
+  python scripts/compare_models.py <pdf> [--providers ollama,deepseek] [--chunks N]
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 from pdferry.config import load_settings
@@ -21,12 +22,22 @@ from pdferry.translation_apply import translate_for_pdf
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf")
+    ap.add_argument(
+        "--providers",
+        default=None,
+        help="comma-separated profile names (default: first two configured profiles)",
+    )
     ap.add_argument("--chunks", type=int, default=None, help="(informational) chunk limit note")
     args = ap.parse_args()
     settings = load_settings()
     pdf = Path(args.pdf)
+    names = (
+        [p.strip() for p in args.providers.split(",") if p.strip()]
+        if args.providers
+        else list(settings.llm.providers)[:2]
+    )
     results = {}
-    for name in ["qwen", "secondary"]:
+    for name in names:
         if name not in settings.llm.providers:
             results[name] = {"available": False, "reason": "provider profile not configured"}
             continue
@@ -58,4 +69,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

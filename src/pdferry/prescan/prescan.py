@@ -12,7 +12,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from ..config import Settings
-from ..llm import LLMUnavailable, OpenAICompatibleChat
+from ..llm import LLMUnavailable
+from ..llm_providers import ChatClient, create_chat_client
 from ..models import Document
 from ..tokenization import TokenCounter, make_token_counter
 from .candidates import heuristic_candidates, llm_candidates, merge_candidates
@@ -68,10 +69,10 @@ def run_prescan(
     stats = document_stats(document, counter)
 
     notes: list[str] = []
-    chat: OpenAICompatibleChat | None = None
+    chat: ChatClient | None = None
     llm_used = False
     if use_llm:
-        chat = OpenAICompatibleChat(
+        chat = create_chat_client(
             provider, timeout=settings.llm.timeout_seconds, max_retries=settings.llm.max_retries
         )
         if not chat.is_available():

@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from ..llm import LLMUnavailable, OpenAICompatibleChat, parse_json_object
+from ..llm import LLMUnavailable, parse_json_object
+from ..llm_providers import ChatClient
 from ..models import Document
 from .stats import ChapterInfo
 
@@ -84,7 +85,7 @@ def _extractive(text: str, max_sentences: int = 3) -> str:
 def summarize(
     document: Document,
     chapters: list[ChapterInfo],
-    chat: OpenAICompatibleChat | None,
+    chat: ChatClient | None,
     *,
     source_lang: str,
     target_lang: str,
@@ -143,7 +144,7 @@ def summarize(
 
 
 def style_guide(
-    document: Document, chat: OpenAICompatibleChat | None, *, source_lang: str, target_lang: str
+    document: Document, chat: ChatClient | None, *, source_lang: str, target_lang: str
 ) -> StyleGuide:
     if chat is not None:
         try:

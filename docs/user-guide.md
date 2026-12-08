@@ -23,18 +23,38 @@ cp .env.example .env       # keys ONLY in env; never commit
 **Env prefix `PDFERRY_`; nested `__`.** `PDFERRY_CONFIG_PATH`. `PDFERRY_APP__DATA_DIR`.
 Languages `PDFERRY_LANGUAGES__SOURCE`, `PDFERRY_LANGUAGES__TARGET`, `PDFERRY_LANGUAGES__TARGET_CODE=fa`.
 
-**LLM** OpenAI-compatible; Qwen first; DashScope / OpenRouter / vLLM / Ollama:
+**LLM providers** (native modular backends; no model is hard-coded):
 ```bash
-PDFERRY_LLM__ACTIVE=qwen
-PDFERRY_LLM__PROVIDERS__QWEN__BASE_URL=http://127.0.0.1:11434/v1
-PDFERRY_LLM__PROVIDERS__QWEN__MODEL=qwen2.5:3b
-PDFERRY_QWEN_API_KEY=...   # or DASHSCOPE_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY
+# Ollama (local; no key): provider=ollama model=translategemma:4b
+PDFERRY_LLM__PROVIDER=ollama
+PDFERRY_LLM__MODEL=translategemma:4b
+PDFERRY_LLM__PROVIDERS__OLLAMA__BASE_URL=http://127.0.0.1:11434
+
+# DeepSeek: provider=deepseek model=deepseek-chat
+PDFERRY_LLM__PROVIDER=deepseek
+PDFERRY_LLM__MODEL=deepseek-chat
+DEEPSEEK_API_KEY=...
+
+# Anthropic Claude: provider=anthropic model=claude-sonnet-4-5
+PDFERRY_LLM__PROVIDER=anthropic
+PDFERRY_LLM__MODEL=claude-sonnet-4-5
+ANTHROPIC_API_KEY=...
+
+# OpenAI: provider=openai model=gpt-4o-mini
+PDFERRY_LLM__PROVIDER=openai
+PDFERRY_LLM__MODEL=gpt-4o-mini
+OPENAI_API_KEY=...
 ```
-Ollama local smoke: `ollama serve`, `ollama pull qwen2.5:3b`, `scripts/verify_llm_call.py`.
+Supported kinds: `ollama`, `anthropic`/`claude`, `deepseek`, `openai`,
+`openai-compatible` (vLLM, LM Studio, OpenRouter, proxies). Use `llm.base_url` /
+`PDFERRY_LLM__BASE_URL` for custom endpoints and `llm.api_key_env` for a different
+API-key environment variable. Secrets are read only from env; never from YAML.
+`--provider`, `--model`, `--base-url` override config per command. Ollama local smoke:
+`ollama serve`, `ollama pull translategemma:4b`, `python scripts/verify_llm_call.py`.
 
 **Config** (`config/default.yaml` + env):
-- `llm.{concurrency,rate_limit_rps,max_retries,backoff_base_seconds,backoff_max_seconds,temperature,json_mode,two_pass_refine,cache_persist_every}`
-- `llm.providers.*`, `llm.providers.secondary`, `validation.escalate_provider`.
+- `llm.{provider,model,base_url,api_key_env,active,concurrency,rate_limit_rps,max_retries,backoff_base_seconds,backoff_max_seconds,temperature,json_mode,two_pass_refine,cache_persist_every}`
+- `llm.providers.*`, `validation.escalate_provider`.
 - `chunking.{target_tokens,max_tokens,context_previous_chunks}` (1000-2000; default 1500/2000; stable
   IDs; don't split paragraphs/lists unless oversize).
 - `extraction.{extractor,table_use_layout,remove_headers_footers,fix_hyphenation,figures_dir}`;
@@ -53,7 +73,8 @@ pdferry extract <pdf> [--extractor pymupdf] [--force]
 pdferry prescan <pdf>                 # stats + cost + glossary + summaries + style + chunks
 pdferry prescan <pdf> --approve       # review glossary.yaml / glossary.csv first
 # or: pdferry prescan <pdf> --skip-glossary-approval
-pdferry translate <pdf> [--provider qwen] [--skip-glossary-approval] [--two-pass-refine]
+pdferry translate <pdf> [--provider ollama|deepseek|anthropic|openai] [--model MODEL] [--base-url URL]
+pdferry translate <pdf> [--skip-glossary-approval] [--two-pass-refine]
 pdferry validate  <pdf> [--no-llm-reviewer] [--checks ...]
 pdferry retry     <pdf> [--chunk-id X] [--page N] [--chapter NAME]
 pdferry build     <pdf> [--format pdf|html|markdown|docx] [--digits latin|persian]
@@ -137,7 +158,7 @@ fabricated.
 
 ```bash
 # Real document:
-pdferry run-all big.pdf --provider qwen
+pdferry run-all big.pdf --provider deepseek --model deepseek-chat
 # or staged; kill/restart re-runs only unfinished chunks
 
 # mechanics + perf on 300+ synthetic pages, OFFLINE (not translation accuracy):
@@ -179,8 +200,11 @@ real documents.
 
 ## 8. Troubleshooting
 
-**No translation provider:** check `base_url`, `model`, `api_key_env`, key in env, `api_key_optional`,
-network, `pdferry version`, logs. Local Ollama `http://127.0.0.1:11434/v1`; `ollama list`.
+**No translation provider:** check provider kind, `base_url`, `model`, `api_key_env`, key in
+env, `api_key_optional`, network, `pdferry version`, logs. Ollama native base URL is
+`http://127.0.0.1:11434` (not `/v1`); `ollama list`. Cloud: `DEEPSEEK_API_KEY`,
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`. Connection/auth/model/malformed-response errors are
+reported distinctly and recorded, never silently ignored.
 
 **Slow CPU / local 3B:** reduce `concurrency`, `chunks`, `pages`, `validation.max_retries`,
 `llm.two_pass_refine`, `validation.llm_reviewer`, `max_tokens`, `chunking.target_tokens`; use cloud /

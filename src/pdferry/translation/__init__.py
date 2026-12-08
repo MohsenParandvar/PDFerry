@@ -1,14 +1,26 @@
-"""Translation engine (Phase 3). Provider-independent."""
+"""Translation interfaces and factory."""
 
-from .engine import TranslationEngine, TranslationReport, source_hash_for
+from .engine import TranslationEngine, TranslationReport
 from .memory import TranslationMemory
-from .providers import OpenAICompatibleTranslationProvider, TranslationProvider
+from .providers import (
+    ChatTranslationProvider,
+    OpenAICompatibleTranslationProvider,
+    TranslationProvider,
+    TranslationProviderError,
+    TranslationRequest,
+    TranslationResponse,
+    create_translation_provider,
+)
 
 __all__ = [
+    "ChatTranslationProvider",
     "OpenAICompatibleTranslationProvider",
     "TranslationEngine",
     "TranslationMemory",
     "TranslationProvider",
+    "TranslationProviderError",
     "TranslationReport",
-    "source_hash_for",
+    "TranslationRequest",
+    "TranslationResponse",
+    "create_translation_provider",
 ]

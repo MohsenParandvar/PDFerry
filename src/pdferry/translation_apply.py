@@ -13,7 +13,7 @@ from .prescan.prescan import GLOSSARY_FILENAME
 from .prescan_apply import CHUNKS_FILENAME, _document_dir, _load_or_extract
 from .storage import SQLiteTranslationStore
 from .tokenization import make_token_counter
-from .translation import OpenAICompatibleTranslationProvider, TranslationEngine
+from .translation import TranslationEngine, create_translation_provider
 
 TRANSLATION_REPORT_FILENAME = "translation_report.json"
 TRANSLATED_CHUNKS_FILENAME = "translated_chunks.json"
@@ -72,7 +72,7 @@ def translate_for_pdf(
     chunks = _load_chunks(settings, document, out, provider_profile.model)
 
     # provider
-    provider = OpenAICompatibleTranslationProvider(
+    provider = create_translation_provider(
         provider_profile,
         temperature=settings.llm.temperature,
         timeout=settings.llm.timeout_seconds,
@@ -90,7 +90,7 @@ def translate_for_pdf(
     reviewer = None
     if validation_on and settings.validation.escalate_provider:
         esc_profile = settings.llm.active_provider(settings.validation.escalate_provider)
-        escalation_provider = OpenAICompatibleTranslationProvider(
+        escalation_provider = create_translation_provider(
             esc_profile,
             temperature=settings.llm.temperature,
             timeout=settings.llm.timeout_seconds,
@@ -99,9 +99,9 @@ def translate_for_pdf(
             name=esc_profile.kind,
         )
     if validation_on and settings.validation.llm_reviewer:
-        from .validation import OpenAICompatibleReviewer
+        from .validation import create_reviewer
 
-        reviewer = OpenAICompatibleReviewer(
+        reviewer = create_reviewer(
             provider_profile,
             timeout=settings.llm.timeout_seconds,
             max_retries=min(2, max(1, settings.llm.max_retries)),

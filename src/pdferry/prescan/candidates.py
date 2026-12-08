@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from ..llm import OpenAICompatibleChat, parse_json_list
+from ..llm import parse_json_list
+from ..llm_providers import ChatClient
 from ..models import Document
 from .donottranslate import ACRONYM_RE
 from .glossary import GlossaryTerm
@@ -139,7 +140,7 @@ Do not include common words, numbers, URLs, code, or formulas. Max {maxn}."""
 
 def llm_candidates(
     document: Document,
-    chat: OpenAICompatibleChat,
+    chat: ChatClient,
     *,
     source_lang: str,
     target_lang: str,

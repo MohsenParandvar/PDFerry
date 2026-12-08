@@ -42,7 +42,7 @@ def test_cost_estimate_configurable_pricing() -> None:
     doc = _doc()
     s = document_stats(doc, ApproxTokenCounter())
     settings = load_settings(environ={})
-    profile = settings.llm.active_provider("qwen")
+    profile = settings.llm.active_provider("ollama")
     est = estimate_cost_time(s, profile, output_token_ratio=1.0, time_seconds_per_1k_tokens=2.0)
     assert est.source_tokens == s.source_token_count
     assert est.estimated_total_tokens == est.source_tokens + est.estimated_output_tokens
