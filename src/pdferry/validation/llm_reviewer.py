@@ -10,6 +10,7 @@ unparseable/unavailable reviewer output is recorded, not hidden.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Protocol
@@ -35,9 +36,11 @@ _PROMPTS_DIR = REPO_ROOT / "config" / "prompts"
 
 def _render_template(path: Path, **kwargs: object) -> str:
     text = path.read_text(encoding="utf-8")
-    for key, value in kwargs.items():
-        text = text.replace("{" + key + "}", str(value))
-    return text
+    if not kwargs:
+        return text
+    # single-pass: inserted values must not be re-interpreted as placeholders
+    pattern = re.compile("|".join(re.escape("{" + k + "}") for k in kwargs))
+    return pattern.sub(lambda m: str(kwargs[m.group(0)[1:-1]]), text)
 
 
 class LLMReviewVerdict(BaseModel):
@@ -171,7 +174,17 @@ def parse_review_verdict(content: str, *, model: str | None = None) -> LLMReview
                 )
             )
     passed_field = obj.get("passed", obj.get("pass", obj.get("ok")))
-    passed = not any(i.severity == "error" for i in issues) if passed_field is None else bool(passed_field)
+    if passed_field is None:
+        passed = not any(i.severity == "error" for i in issues)
+    elif isinstance(passed_field, bool):
+        passed = passed_field
+    elif isinstance(passed_field, str) and passed_field.strip().lower() in {"true", "false"}:
+        passed = passed_field.strip().lower() == "true"
+    else:
+        passed = False
+    # any error-severity issue forces failure, regardless of passed field
+    if any(i.severity == "error" for i in issues):
+        passed = False
     if not passed and not issues:
         issues.append(ValidationIssue(check="other", message="reviewer flagged the chunk without details"))
     notes = str(obj.get("notes") or obj.get("reasoning") or "").strip()

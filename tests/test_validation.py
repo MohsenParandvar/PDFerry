@@ -316,3 +316,46 @@ def test_truncated_check_ignores_bad_trailing_char_when_source_has_it() -> None:
     res = v.validate(source="Introduction:", translation="مقدمه:", context={})
     assert res.passed
     assert res.issues == []
+
+
+def test_llm_review_verdict_strict_passed_bool_and_error_severity() -> None:
+    from pdferry.validation.llm_reviewer import parse_review_verdict
+
+    # "passed": "false" as string should not be treated as True
+    v = parse_review_verdict('{"passed": "false", "issues": []}')
+    assert v.passed is False
+
+    # passed true but error-severity issue present => must be false
+    v2 = parse_review_verdict(
+        '{"passed": true, "issues":[{"check":"wrong_meaning","severity":"error","message":"bad"}]}'
+    )
+    assert v2.passed is False
+    assert len(v2.issues) == 1
+
+
+def test_review_template_render_single_pass(tmp_path, monkeypatch) -> None:
+    from pdferry.validation import llm_reviewer
+
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "review.v1.system.txt").write_text("SYS {source_language}", encoding="utf-8")
+    # user template contains {context_block} and context_block value contains {chunk_id}
+    (prompts / "review.v1.user.txt").write_text(
+        "ID={chunk_id}\nCTX={context_block}\nSRC={source_text}\nG={glossary_block}\nF={failed_checks_block}",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(llm_reviewer, "_PROMPTS_DIR", prompts)
+
+    msgs = llm_reviewer.build_review_messages(
+        chunk_id="C1",
+        source_text="hello {glossary_block} PLACEHOLDER",
+        translation="salam",
+        source_language="en",
+        target_language="fa",
+        context_previous="ctx",
+        prompt_version="v1",
+    )
+    user = msgs[1]["content"]
+    # source text must be inserted literally; later keys must not be replaced inside it
+    assert "hello {glossary_block} PLACEHOLDER" in user
+    assert "Glossary: (none for this chunk). PLACEHOLDER" not in user
