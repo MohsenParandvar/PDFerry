@@ -35,6 +35,7 @@ class Document(BaseModel):
     pages: list[Page] = Field(default_factory=list)
     extractor: str = ""
     extractor_version: str | None = None
+    fallback_reason: str | None = None
     created_at: str = ""  # left empty for deterministic, idempotent output
     language_hint: str | None = None
 

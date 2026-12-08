@@ -7,6 +7,7 @@ its routing decision. Falls back to PyMuPDF if Docling is unavailable.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from ..config import ExtractionConfig, Settings
@@ -18,6 +19,8 @@ from .ocr import default_ocr_engine
 from .paddleocr_extractor import PaddleOCRExtractor
 from .pymupdf_extractor import PyMuPDFExtractor
 from .vlm_extractor import VLMOCRExtractor
+
+logger = logging.getLogger(__name__)
 
 
 def build_extractor(
@@ -58,6 +61,7 @@ def extract_document(
     preferred = (config.extractor or "docling").lower()
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    fallback_reason: str | None = None
 
     # 1) try preferred
     extractor = build_extractor(config, settings, name=preferred)
@@ -65,15 +69,18 @@ def extract_document(
         try:
             doc = extractor.extract(Path(pdf_path), document_id=document_id, output_dir=output_dir)
             return doc, extractor.name
-        except ExtractorUnavailable:
-            pass  # fall through to fallback
-        except Exception:
-            # re-raise non-availability errors? We fall back but record via caller.
-            pass
+        except ExtractorUnavailable as exc:
+            fallback_reason = f"{type(exc).__name__}: {exc}"
+            logger.warning("Extractor %s unavailable, falling back to PyMuPDF: %s", preferred, exc)
+        except Exception as exc:
+            fallback_reason = f"{type(exc).__name__}: {exc}"
+            logger.exception("Extractor %s failed, falling back to PyMuPDF", preferred)
 
     # 2) fallback: PyMuPDF (+OCR for scanned pages), always available
     fallback = PyMuPDFExtractor(config, ocr_engine_name=_ocr_pref(preferred))
     doc = fallback.extract(Path(pdf_path), document_id=document_id, output_dir=output_dir)
+    if fallback_reason:
+        doc = doc.model_copy(update={"fallback_reason": fallback_reason})
     return doc, fallback.name
 
 
