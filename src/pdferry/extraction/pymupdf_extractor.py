@@ -52,11 +52,24 @@ def _is_mono(font_name: str | None) -> bool:
 
 def _looks_formula(text: str) -> bool:
     t = text.strip()
-    if len(t) > 240:
+    if len(t) > 240 or len(t) >= 120:
         return False
     math = sum(1 for ch in t if ch in _FORMULA_CHARS)
-    has_digit_or_var = any(ch.isalnum() for ch in t)
-    return math >= 1 and has_digit_or_var and len(t) < 120
+    if math < 1 or not any(ch.isalnum() for ch in t):
+        return False
+    non_space = sum(1 for ch in t if not ch.isspace())
+    if non_space == 0 or (math / non_space) < 0.12:
+        return False
+    # reject prose: no run of >= 3 ordinary words
+    run = 0
+    for tok in re.findall(r"[A-Za-z]{2,}|[^\sA-Za-z]+|\d+", t):
+        if re.fullmatch(r"[A-Za-z]{2,}", tok):
+            run += 1
+            if run >= 3:
+                return False
+        else:
+            run = 0
+    return True
 
 
 def _looks_code(text: str, font_name: str | None) -> bool:
@@ -73,6 +86,7 @@ class PyMuPDFExtractor(Extractor):
     def __init__(self, config: ExtractionConfig | None = None, *, ocr_engine_name: str = "paddleocr") -> None:
         self.config = config or ExtractionConfig()
         self.ocr_engine_name = ocr_engine_name
+        self._ocr_engine = None
 
     def is_available(self) -> bool:
         return True
@@ -126,10 +140,7 @@ class PyMuPDFExtractor(Extractor):
                 ocr_errors = 0
                 ocr_confidences: list[float] = []
 
-                use_ocr = analysis.page_type == PageType.SCANNED or (
-                    analysis.page_type == PageType.HYBRID
-                    and analysis.text_char_count < self.config.ocr_text_length_threshold
-                )
+                use_ocr = analysis.page_type == PageType.SCANNED
 
                 if use_ocr:
                     method = ExtractionMethod.OCR
@@ -262,7 +273,12 @@ class PyMuPDFExtractor(Extractor):
             ]
             if not spans:
                 continue
-            text = "".join(s.get("text", "") for line in b.get("lines", []) for s in line.get("spans", []))
+            line_parts: list[str] = []
+            for line in b.get("lines", []):
+                line_text = "".join(s.get("text", "") for s in line.get("spans", []))
+                if line_text.strip():
+                    line_parts.append(line_text)
+            text = "\n".join(line_parts)
             text = text.replace("\u00a0", " ").strip()
             if not text:
                 continue
@@ -379,7 +395,9 @@ class PyMuPDFExtractor(Extractor):
         pix = page.get_pixmap(dpi=dpi)
         scale = 72.0 / dpi  # OCR pixels -> PDF points
         png = pix.tobytes("png")
-        engine = default_ocr_engine(self.ocr_engine_name)
+        if self._ocr_engine is None:
+            self._ocr_engine = default_ocr_engine(self.ocr_engine_name)
+        engine = self._ocr_engine
         try:
             lines = engine.recognize(png, scale=scale)
         except Exception:
