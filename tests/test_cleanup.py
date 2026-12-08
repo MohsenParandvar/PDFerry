@@ -108,3 +108,20 @@ def test_caption_detection() -> None:
     assert is_caption_text("Figure 3: A schematic.")
     assert is_caption_text("Table 1. Results")
     assert not is_caption_text("Just a sentence.")
+
+
+def test_page_number_only_removed_in_margin() -> None:
+    # "Civil" mid-page must be kept (not a page number; and even page-like tokens
+    # must not be removed outside margins). "12" in bottom margin is removed.
+    elements = [
+        _el(1, "Civil", y0=300),      # mid-page prose-like token
+        _el(1, "12", y0=780),         # bottom-margin page number
+        _el(1, "Body", y0=400),
+    ]
+    page_heights = {1: 800}
+    kept, removed = remove_repeated_headers_footers(elements, page_heights, total_pages=1)
+    texts = [e.text for e in kept]
+    assert "Civil" in texts
+    assert "12" not in texts
+    assert "Body" in texts
+    assert removed == 1

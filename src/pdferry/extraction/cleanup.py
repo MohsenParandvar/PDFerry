@@ -81,10 +81,11 @@ def remove_repeated_headers_footers(
     kept: list[Element] = []
     removed = 0
     for el in elements:
-        if is_page_number(el.text):
+        in_margin = _in_top_or_bottom_margin(el, page_heights.get(el.page_number, 0.0))
+        if is_page_number(el.text) and in_margin:
             removed += 1
             continue
-        if _norm(el.text) in repeated and _in_top_or_bottom_margin(el, page_heights.get(el.page_number, 0.0)):
+        if _norm(el.text) in repeated and in_margin:
             removed += 1
             continue
         kept.append(el)
