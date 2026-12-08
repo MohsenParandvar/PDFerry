@@ -142,3 +142,30 @@ def test_retry_cli(seeded, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result["chunks_selected"] == 1
     assert result["selected_chunk_ids"] == ["c1"]
     assert result["retried_validated"] == 1
+
+
+def test_review_import_empty_correction_does_not_reimport_original(seeded, tmp_path: Path) -> None:
+    # export produces correction:"" and translation:"..." ; importing without edits should be a no-op
+    r = runner.invoke(app, ["review", "export", str(seeded["pdf"]), "--json"])
+    assert r.exit_code == 0, r.output
+    exported = json.loads(r.stdout)
+    export_path = tmp_path / "exported.json"
+    export_path.write_text(json.dumps(exported, ensure_ascii=False), encoding="utf-8")
+
+    r = runner.invoke(app, ["review", "import", str(seeded["pdf"]), str(export_path), "--json"])
+    assert r.exit_code == 0, r.output
+    imp = json.loads(r.stdout)
+    assert imp["n_applied"] == 0
+
+
+def test_review_approve_no_selectors_does_not_approve_non_flagged(seeded) -> None:
+    # mark the chunk validated (not needs_review) then approve with no selectors should not touch it
+    from pdferry.storage import SQLiteTranslationStore, TranslationStatus
+    db = seeded["out"] / "translations.db"
+    with SQLiteTranslationStore(db) as store:
+        store.mark("c1", seeded["doc_id"], TranslationStatus.VALIDATED, error=None)
+
+    r = runner.invoke(app, ["review", "approve", str(seeded["pdf"]), "--json"])
+    assert r.exit_code == 0, r.output
+    appr = json.loads(r.stdout)
+    assert appr["n_approved"] == 0

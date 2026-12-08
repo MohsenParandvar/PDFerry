@@ -588,7 +588,14 @@ def export_needs_review(
 
 
 def _correction_text(item: dict) -> str | None:
-    for key in ("correction", "translated_text", "translation", "target", "text"):
+    # Export format uses `correction`; when present, only that field is authoritative.
+    # Empty correction means "no change" (do not re-import original translation).
+    if "correction" in item:
+        val = item.get("correction")
+        if isinstance(val, str) and val.strip():
+            return val
+        return None
+    for key in ("corrected_text", "translated_text", "translation", "target", "text"):
         val = item.get(key)
         if isinstance(val, str) and val.strip():
             return val
@@ -765,7 +772,7 @@ def mark_approved(
         else:
             targets = [
                 cid for cid, t in latest.items() if t.status == TranslationStatus.NEEDS_REVIEW
-            ] or list(latest.keys())
+            ]
         for cid in sorted(set(targets)):
             cur = latest[cid]
             if not (cur.translated_text or "").strip():
