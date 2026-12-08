@@ -38,7 +38,11 @@ class PlaceholderMap(BaseModel):
     _counters: dict = {}
 
     def model_post_init(self, __context) -> None:  # type: ignore[no-untyped-def]
-        self._counters = {k: 0 for k in PLACEHOLDER_KINDS}
+        counters = {k: 0 for k in PLACEHOLDER_KINDS}
+        for p in self.placeholders:
+            if p.kind in counters:
+                counters[p.kind] = max(counters[p.kind], int(p.number))
+        self._counters = counters
 
     def next_token(self, kind: str, element_id: str, page_number: int | None = None) -> str:
         self._counters[kind] = self._counters.get(kind, 0) + 1

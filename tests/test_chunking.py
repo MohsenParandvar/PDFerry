@@ -150,3 +150,16 @@ def test_translatable_false_prose_element_is_skipped() -> None:
     assert "keep me" in joined
     assert "keep me too" in joined
     assert "DO NOT TRANSLATE" not in joined
+
+def test_placeholder_map_resumes_counters_from_existing() -> None:
+    from pdferry.chunking.placeholders import Placeholder, PlaceholderMap
+
+    m = PlaceholderMap(
+        placeholders=[
+            Placeholder(token="[[TABLE_3]]", kind="TABLE", number=3, element_id="e1"),
+            Placeholder(token="[[FIGURE_2]]", kind="FIGURE", number=2, element_id="e2"),
+        ]
+    )
+    assert m.next_token("TABLE", "e3") == "[[TABLE_4]]"
+    assert m.next_token("FIGURE", "e4") == "[[FIGURE_3]]"
+    assert m.next_token("CODE", "e5") == "[[CODE_1]]"
