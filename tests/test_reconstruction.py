@@ -538,3 +538,141 @@ def test_build_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     payload = json.loads(r.stdout)
     assert payload["toc"] is False and payload["page_numbers"] is False
     assert payload["digit_policy"] == "persian"
+
+
+def test_markdown_persian_digits_do_not_break_placeholders(tmp_path):
+    from pdferry.reconstruction.render import render_markdown_document
+
+    doc = tmp_path / "doc"
+    doc.mkdir()
+    elements = {
+        "pages": [
+            {
+                "page_number": 1,
+                "elements": [
+                    {
+                        "id": "t1",
+                        "type": "table",
+                        "page_number": 1,
+                        "order": 0,
+                        "text": "",
+                        "bbox": None,
+                        "table": {
+                            "rows": [
+                                {
+                                    "cells": [
+                                        {"text": "A", "row": 0, "col": 0},
+                                        {"text": "B", "row": 0, "col": 1},
+                                    ]
+                                }
+                            ],
+                            "n_rows": 1,
+                            "n_cols": 2,
+                            "has_header_row": False,
+                            "caption": None,
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    (doc / "elements.json").write_text(json.dumps(elements), encoding="utf-8")
+    (doc / "translated_chunks.json").write_text(
+        json.dumps(
+            [
+                {
+                    "chunk_id": "c1",
+                    "kind": "prose",
+                    "source_text": "See [[TABLE_1]]",
+                    "translated_text": "See [[TABLE_1]]",
+                    "element_ids": ["t1"],
+                    "page_start": 1,
+                    "page_end": 1,
+                    "status": "validated",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (doc / "placeholders.json").write_text(
+        json.dumps(
+            {"placeholders": [{"token": "[[TABLE_1]]", "element_id": "t1", "kind": "TABLE", "number": 1}]}
+        ),
+        encoding="utf-8",
+    )
+    (doc / "translated_tables.json").write_text(json.dumps([]), encoding="utf-8")
+    md = render_markdown_document(doc, title="T", rtl=True, digit_policy="persian")
+    assert "[[TABLE_1]]" not in md
+    assert "TABLE_۱" not in md
+    assert "| A | B |" in md
+
+def test_docx_persian_digits_do_not_break_placeholders(tmp_path):
+    import zipfile
+
+    from pdferry.reconstruction.render import render_docx_document
+
+    doc = tmp_path / "doc"
+    doc.mkdir()
+    elements = {
+        "pages": [
+            {
+                "page_number": 1,
+                "elements": [
+                    {
+                        "id": "t1",
+                        "type": "table",
+                        "page_number": 1,
+                        "order": 0,
+                        "text": "",
+                        "bbox": None,
+                        "table": {
+                            "rows": [
+                                {
+                                    "cells": [
+                                        {"text": "A", "row": 0, "col": 0},
+                                        {"text": "B", "row": 0, "col": 1},
+                                    ]
+                                }
+                            ],
+                            "n_rows": 1,
+                            "n_cols": 2,
+                            "has_header_row": False,
+                            "caption": None,
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    (doc / "elements.json").write_text(json.dumps(elements), encoding="utf-8")
+    (doc / "translated_chunks.json").write_text(
+        json.dumps(
+            [
+                {
+                    "chunk_id": "c1",
+                    "kind": "prose",
+                    "source_text": "See [[TABLE_1]]",
+                    "translated_text": "See [[TABLE_1]]",
+                    "element_ids": ["t1"],
+                    "page_start": 1,
+                    "page_end": 1,
+                    "status": "validated",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (doc / "placeholders.json").write_text(
+        json.dumps(
+            {"placeholders": [{"token": "[[TABLE_1]]", "element_id": "t1", "kind": "TABLE", "number": 1}]}
+        ),
+        encoding="utf-8",
+    )
+    (doc / "translated_tables.json").write_text(json.dumps([]), encoding="utf-8")
+    out = tmp_path / "out.docx"
+    render_docx_document(doc, out, title="T", rtl=True, digit_policy="persian")
+    with zipfile.ZipFile(out) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert "TABLE_۱" not in xml
+    assert "[[TABLE_1]]" not in xml
+    assert "A" in xml

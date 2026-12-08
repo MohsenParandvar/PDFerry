@@ -651,15 +651,24 @@ def render_markdown_document(
         return token
 
     def render_md_with_placeholders(text: str) -> str:
-        def _sub(m: re.Match) -> str:
-            return render_md_placeholder(m.group(0))
-
-        return _PLACEHOLDER_RE.sub(_sub, text)
+        parts: list[str] = []
+        pos = 0
+        for m in _PLACEHOLDER_RE.finditer(text):
+            before = text[pos : m.start()]
+            if before:
+                parts.append(ctx.convert_digits(before))
+            parts.append(render_md_placeholder(m.group(0)))
+            pos = m.end()
+        after = text[pos:]
+        if after:
+            parts.append(ctx.convert_digits(after))
+        if not parts:
+            return ctx.convert_digits(text)
+        return "".join(parts)
 
     for chunk in translated_chunks:
         kind = chunk.get("kind", "prose")
         text = (chunk.get("translated_text") or "").strip() or (chunk.get("source_text") or "")
-        text = ctx.convert_digits(text)
         first_el = _chunk_element(chunk, ctx)
         el_type = (first_el or {}).get("type", "")
         if kind == "heading":
@@ -789,36 +798,35 @@ def render_docx_document(
         for m in _PLACEHOLDER_RE.finditer(text):
             before = text[pos : m.start()].strip()
             if before:
-                out.append(_docx_para(before, style=style, rtl=rtl))
+                out.append(_docx_para(ctx.convert_digits(before), style=style, rtl=rtl))
             out.extend(render_docx_placeholder(m.group(0)))
             pos = m.end()
         after = text[pos:].strip()
         if after:
-            out.append(_docx_para(after, style=style, rtl=rtl))
+            out.append(_docx_para(ctx.convert_digits(after), style=style, rtl=rtl))
         if not out and text.strip():
-            out.append(_docx_para(text.strip(), style=style, rtl=rtl))
+            out.append(_docx_para(ctx.convert_digits(text.strip()), style=style, rtl=rtl))
         return out
 
     for chunk in translated_chunks:
         kind = chunk.get("kind", "prose")
         text = (chunk.get("translated_text") or "").strip() or (chunk.get("source_text") or "")
-        text = ctx.convert_digits(text)
         first_el = _chunk_element(chunk, ctx)
         el_type = (first_el or {}).get("type", "")
         if kind == "heading":
             level = 1
             if first_el and first_el.get("type") == "heading":
                 level = min(4, max(1, int(first_el.get("level") or 1)))
-            body.append(_docx_para(text.strip(), style=f"Heading{level}", rtl=rtl))
+            body.extend(render_docx_with_placeholders(text.strip(), style=f"Heading{level}"))
         elif kind == "list":
             for ln in text.strip().splitlines():
                 if not ln.strip():
                     continue
                 m = _LIST_LINE_RE.match(ln)
                 item = m.group("rest") if m else ln.strip()
-                body.append(_docx_para("• " + item, rtl=rtl))
+                body.extend(render_docx_with_placeholders("• " + item))
         elif el_type == "footnote":
-            body.append(_docx_para("[footnote] " + text, rtl=rtl))
+            body.extend(render_docx_with_placeholders("[footnote] " + text))
         else:
             body.extend(render_docx_with_placeholders(text))
 
