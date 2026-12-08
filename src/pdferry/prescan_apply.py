@@ -80,12 +80,15 @@ def run_prescan_for_pdf(
     glossary_path = out / GLOSSARY_FILENAME
     approval_marker = out / settings.prescan.approval_file
     glossary_approval_required = settings.prescan.require_glossary_approval and not skip_glossary_approval
+    gloss = Glossary.load_yaml(glossary_path)
+    glossary_preserved = any("preserved" in n.lower() for n in prescan_out.notes)
 
     if skip_glossary_approval:
         approved = True  # explicitly skipped
         note = "glossary approval explicitly skipped"
     else:
-        approved = approval_marker.exists() or approve
+        marker_approved = approval_marker.exists() and (glossary_preserved or gloss.approved)
+        approved = approve or bool(gloss.approved) or marker_approved
         note = (
             "glossary approved"
             if approved
@@ -95,14 +98,22 @@ def run_prescan_for_pdf(
 
     if approve or skip_glossary_approval:
         # mark approved in glossary + write marker
-        gloss = Glossary.load_yaml(glossary_path)
         gloss = gloss.model_copy(update={"approved": approved})
         gloss.save_yaml(glossary_path)
         if approve:
             approval_marker.write_text("approved\n", encoding="utf-8")
         elif skip_glossary_approval:
             approval_marker.write_text("skipped\n", encoding="utf-8")
-        # reflect in prescan.json
+    elif approved and not gloss.approved:
+        # marker approved a preserved glossary; reflect in yaml for consistency
+        gloss = gloss.model_copy(update={"approved": True})
+        gloss.save_yaml(glossary_path)
+
+    needs_prescan_update = (
+        approved != prescan_out.glossary_approved
+        or glossary_approval_required != prescan_out.glossary_approval_required
+    )
+    if needs_prescan_update:
         pre = json.loads((out / PRESCAN_FILENAME).read_text(encoding="utf-8"))
         pre["glossary_approved"] = approved
         pre["glossary_approval_required"] = glossary_approval_required

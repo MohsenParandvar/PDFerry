@@ -99,3 +99,70 @@ def test_run_prescan_no_llm(tmp_path: Path) -> None:
     assert data["glossary_approval_required"] is True
     # glossary versioned
     assert data["glossary"]["version"] == 1 and data["glossary"]["target_language"] == "Persian"
+
+
+def test_run_prescan_does_not_overwrite_existing_glossary(tmp_path: Path) -> None:
+    doc = _doc(tmp_path=tmp_path)
+    settings = load_settings(environ={})
+    out = tmp_path / "prescan"
+    run_prescan(doc, output_dir=out, settings=settings, use_llm=False)
+    glossary_path = out / "glossary.yaml"
+    original = glossary_path.read_text(encoding="utf-8")
+    # simulate manual review/edit
+    edited = original.replace("approved: false", "approved: true", 1)
+    edited = edited + "\n# manual edit\n"
+    glossary_path.write_text(edited, encoding="utf-8")
+
+    res2 = run_prescan(doc, output_dir=out, settings=settings, use_llm=False)
+    assert glossary_path.read_text(encoding="utf-8") == edited
+    assert res2.glossary.approved is True
+    assert any("preserved" in n.lower() or "not overwritten" in n.lower() for n in res2.notes)
+
+def test_stale_approval_marker_does_not_approve_regenerated_glossary(tmp_path: Path) -> None:
+    doc = _doc(tmp_path=tmp_path)
+    settings = load_settings(environ={})
+    out = tmp_path / "prescan"
+    run_prescan(doc, output_dir=out, settings=settings, use_llm=False)
+    # simulate stale marker left behind but glossary removed (will be regenerated)
+    (out / settings.prescan.approval_file).write_text("approved\n", encoding="utf-8")
+    (out / "glossary.yaml").unlink()
+
+    res2 = run_prescan(doc, output_dir=out, settings=settings, use_llm=False)
+    assert res2.glossary.approved is False
+    data = json.loads((out / "prescan.json").read_text(encoding="utf-8"))
+    assert data["glossary_approved"] is False
+
+def test_prescan_apply_ignores_stale_marker_when_glossary_regenerated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from pdferry.config import load_settings
+    from pdferry.prescan_apply import run_prescan_for_pdf
+
+    # build a tiny PDF-like run by monkeypatching extraction
+    pdf = tmp_path / "fake.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+
+    settings = load_settings(environ={})
+    settings = settings.model_copy(
+        update={"app": settings.app.model_copy(update={"data_dir": str(tmp_path / "data")})}
+    )
+
+    doc = _doc(tmp_path=tmp_path)
+
+    def fake_load_or_extract(settings, pdf, doc_id, out, extractor):
+        return doc
+
+    monkeypatch.setattr("pdferry.prescan_apply._load_or_extract", fake_load_or_extract)
+    monkeypatch.setattr(
+        "pdferry.prescan_apply._document_dir",
+        lambda settings, pdf: ("doc1", tmp_path / "data" / "doc1"),
+    )
+
+    out = tmp_path / "data" / "doc1"
+    out.mkdir(parents=True, exist_ok=True)
+    # stale marker from a previous run, but no glossary (regenerated this run)
+    (out / settings.prescan.approval_file).write_text("approved\n", encoding="utf-8")
+
+    res = run_prescan_for_pdf(pdf=pdf, settings=settings, use_llm=False)
+    assert res["glossary_approved"] is False
+    assert res["glossary_approval_required"] is True

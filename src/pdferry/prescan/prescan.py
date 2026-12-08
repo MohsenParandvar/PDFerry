@@ -89,6 +89,15 @@ def run_prescan(
                 notes.append(f"LLM probe failed: {exc}; prescan degraded to heuristics; llm_used=false.")
                 chat = None
 
+    glossary_path = output_dir / GLOSSARY_FILENAME
+    existing_glossary: Glossary | None = None
+    if glossary_path.exists():
+        try:
+            existing_glossary = Glossary.load_yaml(glossary_path)
+            notes.append("existing glossary.yaml preserved (not overwritten); delete it to regenerate")
+        except Exception as exc:
+            notes.append(f"existing glossary.yaml could not be loaded ({exc}); regenerating")
+
     # ---- glossary candidates ----
     heuristic = heuristic_candidates(document, max_candidates=maxn)
     llm_terms: list = []
@@ -100,20 +109,23 @@ def run_prescan(
         except LLMUnavailable as exc:
             notes.append(f"LLM glossary extraction failed: {exc}; using heuristics only.")
     merged = merge_candidates(heuristic, llm_terms, max_candidates=maxn)
-    glossary = Glossary(
-        version=1,
-        source_language=langs.source,
-        target_language=langs.target,
-        approved=False,
-        terms=merged,
-    )
+    if existing_glossary is not None:
+        glossary = existing_glossary
+    else:
+        glossary = Glossary(
+            version=1,
+            source_language=langs.source,
+            target_language=langs.target,
+            approved=False,
+            terms=merged,
+        )
 
     # ---- summaries + style ----
     summaries = summarize(document, stats.chapters, chat, source_lang=langs.source, target_lang=langs.target)
     sg = style_guide(document, chat, source_lang=langs.source, target_lang=langs.target)
 
     # ---- do-not-translate ----
-    dnt = sorted({t.source for t in merged if t.do_not_translate})
+    dnt = sorted({t.source for t in glossary.terms if t.do_not_translate})
 
     # ---- cost ----
     cost = estimate_cost_time(
@@ -147,12 +159,13 @@ def run_prescan(
         llm_model=(provider.model if chat else None),
         notes=notes,
         glossary_approval_required=settings.prescan.require_glossary_approval,
-        glossary_approved=False,
+        glossary_approved=bool(glossary.approved),
     )
 
     # ---- write outputs ----
     (output_dir / PRESCAN_FILENAME).write_text(out.model_dump_json(indent=2), encoding="utf-8")
-    glossary.save_yaml(output_dir / GLOSSARY_FILENAME)
-    glossary.save_csv(output_dir / "glossary.csv")
+    if existing_glossary is None:
+        glossary.save_yaml(output_dir / GLOSSARY_FILENAME)
+        glossary.save_csv(output_dir / "glossary.csv")
     (output_dir / STYLE_FILENAME).write_text(sg.to_markdown(), encoding="utf-8")
     return out
