@@ -108,7 +108,7 @@ class LLMConfig(BaseModel):
     backoff_max_seconds: float = 30.0
     json_mode: bool = True
     two_pass_refine: bool = False  # optional two-pass refine mode (roadmap 8.4)
-    cache_persist_every: int = 1  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
+    cache_persist_every: int = 25  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
     def active_provider(self, name: str | None = None) -> ProviderProfile:

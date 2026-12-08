@@ -48,7 +48,7 @@ class CacheEntry(BaseModel):
 
 
 class ResponseCache:
-    def __init__(self, path: Path | None = None, *, persist_every: int = 1) -> None:
+    def __init__(self, path: Path | None = None, *, persist_every: int = 25) -> None:
         self.path = Path(path) if path else None
         self.persist_every = max(1, int(persist_every))
         self._mem: dict[str, CacheEntry] = {}

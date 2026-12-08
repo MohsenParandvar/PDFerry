@@ -139,34 +139,39 @@ def translate_for_pdf(
             escalation_provider=escalation_provider,
             reviewer=reviewer,
         )
-        _results, report = engine.translate_document(
-            chunks,
-            chapter_summary_for=lambda title: chapter_summaries.get(title or ""),
-            style_guide=style_guide_md,
-            document_type="document",
-        )
+        try:
+            _results, report = engine.translate_document(
+                chunks,
+                chapter_summary_for=lambda title: chapter_summaries.get(title or ""),
+                style_guide=style_guide_md,
+                document_type="document",
+            )
 
-        # ---- table cell-by-cell ----
-        tables_out = []
-        for el in document.all_elements:
-            if el.type.value == "table" and el.table is not None:
-                translated_table, n_cells = engine.translate_table(
-                    el.table, element_id=el.id, page_number=el.page_number
-                )
-                tables_out.append(
-                    {
-                        "element_id": el.id,
-                        "page_number": el.page_number,
-                        "n_cells_translated": n_cells,
-                        "original": el.table.model_dump(mode="json"),
-                        "translated": translated_table.model_dump(mode="json"),
-                    }
-                )
-                report.tables_translated += 1
-                report.table_cells_translated += n_cells
-        (output_dir / TRANSLATED_TABLES_FILENAME).write_text(
-            json.dumps(tables_out, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+            # ---- table cell-by-cell ----
+            tables_out = []
+            for el in document.all_elements:
+                if el.type.value == "table" and el.table is not None:
+                    translated_table, n_cells = engine.translate_table(
+                        el.table, element_id=el.id, page_number=el.page_number
+                    )
+                    tables_out.append(
+                        {
+                            "element_id": el.id,
+                            "page_number": el.page_number,
+                            "n_cells_translated": n_cells,
+                            "original": el.table.model_dump(mode="json"),
+                            "translated": translated_table.model_dump(mode="json"),
+                        }
+                    )
+                    report.tables_translated += 1
+                    report.table_cells_translated += n_cells
+            (output_dir / TRANSLATED_TABLES_FILENAME).write_text(
+                json.dumps(tables_out, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except BaseException:
+            if engine.cache is not None:
+                engine.cache.flush()
+            raise
 
         # Phase-4 QA: per-cell validation issues for tables (cell-by-cell; never as prose)
         cells_needing_review = engine.table_cells_needs_review
@@ -247,7 +252,7 @@ def translate_for_pdf(
     return report_dict
 
 
-def _make_cache(output_dir: Path, persist_every: int = 1):
+def _make_cache(output_dir: Path, persist_every: int = 25):
     from .translation.cache import ResponseCache
 
     return ResponseCache(output_dir / "response_cache.json", persist_every=persist_every)
