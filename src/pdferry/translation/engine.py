@@ -590,44 +590,31 @@ class TranslationEngine:
                 }
             )
 
-        max_retries = max(0, self.settings.llm.max_retries)
-        retry_count = 0
-        last_error: str | None = None
-        while True:
-            self.limiter.acquire()
-            try:
-                resp = provider.translate(request)
-                translation = resp.translation
-                if self.settings.llm.two_pass_refine:
-                    translation = self._refine(chunk, translation, glossary_subset, shash, provider=provider)
-                return ChunkResult(
-                    chunk_id=cid,
-                    status=TranslationStatus.TRANSLATED,
-                    translated_text=translation,
-                    retry_count=retry_count,
-                    input_tokens=resp.input_tokens,
-                    output_tokens=resp.output_tokens,
-                    cost_usd=resp.cost_usd,
-                    latency_seconds=resp.latency_seconds,
-                    model=resp.model,
-                )
-            except Exception as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
-                # Missing key/model, unknown provider kind, etc. cannot improve on retry.
-                if retry_count >= max_retries or getattr(exc, "retryable", True) is False:
-                    return ChunkResult(
-                        chunk_id=cid,
-                        status=TranslationStatus.FAILED,
-                        error=last_error,
-                        retry_count=retry_count,
-                    )
-                retry_count += 1
-                time.sleep(
-                    min(
-                        self.settings.llm.backoff_max_seconds,
-                        self.settings.llm.backoff_base_seconds * (2 ** (retry_count - 1)),
-                    )
-                )
+        self.limiter.acquire()
+        try:
+            resp = provider.translate(request)
+            translation = resp.translation
+            if self.settings.llm.two_pass_refine:
+                translation = self._refine(chunk, translation, glossary_subset, shash, provider=provider)
+            return ChunkResult(
+                chunk_id=cid,
+                status=TranslationStatus.TRANSLATED,
+                translated_text=translation,
+                retry_count=0,
+                input_tokens=resp.input_tokens,
+                output_tokens=resp.output_tokens,
+                cost_usd=resp.cost_usd,
+                latency_seconds=resp.latency_seconds,
+                model=resp.model,
+            )
+        except Exception as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
+            return ChunkResult(
+                chunk_id=cid,
+                status=TranslationStatus.FAILED,
+                error=last_error,
+                retry_count=0,
+            )
 
     def _refine(
         self,
