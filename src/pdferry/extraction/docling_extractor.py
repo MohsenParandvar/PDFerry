@@ -118,7 +118,7 @@ class DoclingExtractor(Extractor):
                 page_sizes[int(pno)] = (float(size.width), float(size.height))
 
         per_page: dict[int, list[Element]] = {}
-        for item, _level in ddoc.iterate_items():
+        for item, level in ddoc.iterate_items():
             etype = _LABEL_MAP.get(_label(item), ElementType.PARAGRAPH)
             text = getattr(item, "text", "") or ""
             prov = getattr(item, "prov", None) or []
@@ -127,12 +127,27 @@ class DoclingExtractor(Extractor):
             if prov and getattr(prov[0], "bbox", None) is not None:
                 b = prov[0].bbox
                 try:
-                    bbox = BBox(x0=float(b.l), y0=float(b.t), x1=float(b.r), y1=float(b.b))
+                    page_h = page_sizes.get(page_no, (0.0, 0.0))[1]
+                    if hasattr(b, "to_top_left_origin"):
+                        b = b.to_top_left_origin(page_height=page_h)
+                    left = getattr(b, "l", None)
+                    top = getattr(b, "t", None)
+                    right = getattr(b, "r", None)
+                    bottom = getattr(b, "b", None)
+                    if None in (left, top, right, bottom):
+                        left, top, right, bottom = b.x0, b.y0, b.x1, b.y1
+                    bbox = BBox(x0=float(left), y0=float(top), x1=float(right), y1=float(bottom))
                 except Exception:
                     bbox = None
             table = None
             if etype == ElementType.TABLE:
                 table = _table_from_docling(item)
+            heading_level = None
+            if etype == ElementType.HEADING:
+                try:
+                    heading_level = int(level) if level is not None and int(level) > 0 else 1
+                except Exception:
+                    heading_level = 1
             el = Element(
                 id="",
                 document_id=document_id,
@@ -140,7 +155,7 @@ class DoclingExtractor(Extractor):
                 order=0,
                 type=etype,
                 text=fix_hyphenation(text) if self.config and self.config.fix_hyphenation else text,
-                level=(1 if etype == ElementType.HEADING else None),
+                level=heading_level,
                 bbox=bbox,
                 confidence=None,
                 translatable=etype not in _NON_TRANSLATABLE,
