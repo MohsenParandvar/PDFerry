@@ -166,3 +166,40 @@ def test_prescan_apply_ignores_stale_marker_when_glossary_regenerated(
     res = run_prescan_for_pdf(pdf=pdf, settings=settings, use_llm=False)
     assert res["glossary_approved"] is False
     assert res["glossary_approval_required"] is True
+
+def test_llm_candidates_unwraps_object_terms(tmp_path: Path) -> None:
+    from pdferry.llm_providers import ChatResult
+    from pdferry.prescan.candidates import llm_candidates
+
+    class FakeChat:
+        def complete(self, messages, **kwargs):
+            return ChatResult(
+                content='{"terms":[{"source":"Kafka","target":"کافکا","type":"named_entity"}]}',
+                model="fake",
+            )
+
+    doc = _doc(tmp_path=tmp_path)
+    terms = llm_candidates(doc, FakeChat(), source_lang="English", target_lang="Persian")
+    assert len(terms) == 1
+    assert terms[0].source == "Kafka"
+    assert terms[0].target == "کافکا"
+
+def test_llm_glossary_empty_marks_llm_unused(tmp_path: Path, monkeypatch) -> None:
+    from pdferry.llm_providers import ChatResult
+    from pdferry.prescan.prescan import run_prescan
+
+    class FakeChat:
+        def is_available(self):
+            return True
+        def complete(self, messages, **kwargs):
+            # probe returns ok; glossary extraction returns empty object
+            return ChatResult(content='{"terms":[]}', model="fake")
+
+    doc = _doc(tmp_path=tmp_path)
+    settings = load_settings(environ={})
+    out = tmp_path / "prescan"
+
+    monkeypatch.setattr("pdferry.prescan.prescan.create_chat_client", lambda *a, **k: FakeChat())
+    res = run_prescan(doc, output_dir=out, settings=settings, use_llm=True)
+    assert res.llm_used is False
+    assert any("llm_used=false" in n.lower() for n in res.notes)

@@ -138,6 +138,29 @@ Propose a translation in {target}. Return ONLY a JSON list; each item:
 Do not include common words, numbers, URLs, code, or formulas. Max {maxn}."""
 
 
+def _unwrap_candidate_items(content: str) -> list:
+    """Parse LLM glossary output; accept list or object wrappers like {"terms":[...]}."""
+    data = parse_json_list(content)
+    if data:
+        return data
+    # Common model shape: {"terms": [...]} / {"candidates": [...]} / {"items": [...]}
+    from ..llm import parse_json_object
+
+    obj = parse_json_object(content)
+    if not obj:
+        return []
+    for key in ("terms", "candidates", "items", "glossary", "data", "result"):
+        value = obj.get(key)
+        if isinstance(value, list):
+            return value
+    # single-key object whose value is a list
+    if len(obj) == 1:
+        only = next(iter(obj.values()))
+        if isinstance(only, list):
+            return only
+    return []
+
+
 def llm_candidates(
     document: Document,
     chat: ChatClient,
@@ -158,7 +181,7 @@ def llm_candidates(
         temperature=0.1,
         max_tokens=2000,
     )
-    data = parse_json_list(result.content)
+    data = _unwrap_candidate_items(result.content)
     out: list[GlossaryTerm] = []
     for item in data:
         if not isinstance(item, dict):

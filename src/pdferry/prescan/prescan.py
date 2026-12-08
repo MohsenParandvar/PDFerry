@@ -106,8 +106,15 @@ def run_prescan(
             llm_terms = llm_candidates(
                 document, chat, source_lang=langs.source, target_lang=langs.target, max_candidates=maxn
             )
+            if not llm_terms:
+                llm_used = False
+                notes.append(
+                    "LLM glossary extraction returned no terms; using heuristics only; llm_used=false."
+                )
+                chat = None
         except LLMUnavailable as exc:
             notes.append(f"LLM glossary extraction failed: {exc}; using heuristics only.")
+            chat = None
     merged = merge_candidates(heuristic, llm_terms, max_candidates=maxn)
     if existing_glossary is not None:
         glossary = existing_glossary
