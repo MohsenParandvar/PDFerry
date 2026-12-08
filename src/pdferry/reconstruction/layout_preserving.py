@@ -19,6 +19,7 @@ fill vector backgrounds; handle rotated pages perfectly.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import itertools
 import json
@@ -503,8 +504,7 @@ def _render_standard_page(
     page_chunks = [
         c
         for c in translated_chunks
-        if int(c.get("page_start", 1)) <= page_number <= int(c.get("page_end", c.get("page_start", 1)))
-        or int(c.get("page_start", 1)) == page_number
+        if int(c.get("page_start", 1)) == page_number
     ]
     placeholders_raw = _load_json(document_dir / "placeholders.json", {})
     translated_tables = _load_json(document_dir / "translated_tables.json", [])
@@ -544,16 +544,20 @@ def _render_standard_page(
         tmp_pdf = scratch / "page.pdf"
         HTML(filename=str(html_file)).write_pdf(str(tmp_pdf))
         generated = fitz.open(str(tmp_pdf))
-        if len(generated) == 0:
+        try:
+            if len(generated) == 0 or len(generated) != 1:
+                # overflow or empty: inserting would drop content or break page mapping
+                return False
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            one = fitz.open()
+            try:
+                one.insert_pdf(generated, from_page=0, to_page=len(generated) - 1)
+                one.save(str(output_path))
+            finally:
+                one.close()
+            return True
+        finally:
             generated.close()
-            return False
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        one = fitz.open()
-        one.insert_pdf(generated, from_page=0, to_page=0)
-        one.save(str(output_path))
-        one.close()
-        generated.close()
-        return True
     except Exception:
         return False
     finally:
@@ -574,16 +578,19 @@ def _copy_page(source_pdf: Path, page_number: int, output_path: Path) -> None:
 def _insert_one_pdf(out_doc: fitz.Document, page_pdf: Path) -> bool:
     if not page_pdf.exists():
         return False
+    doc = None
     try:
         doc = fitz.open(str(page_pdf))
         if len(doc) == 0:
-            doc.close()
             return False
         out_doc.insert_pdf(doc, from_page=0, to_page=0)
-        doc.close()
         return True
     except Exception:
         return False
+    finally:
+        if doc is not None:
+            with contextlib.suppress(Exception):
+                doc.close()
 
 
 def _renderable_translated_mapping(
@@ -607,6 +614,20 @@ def _renderable_translated_mapping(
     return mapping, ambiguous
 
 
+
+def _resolve_rtl(settings: Any | None, rtl: bool | None) -> bool:
+    if rtl is not None:
+        return rtl
+    if settings is None:
+        return True
+    langs = getattr(settings, "languages", None)
+    out_cfg = getattr(settings, "output", None)
+    rtl_setting = getattr(out_cfg, "rtl", "auto") if out_cfg else "auto"
+    target_code = str(getattr(langs, "target_code", "fa") if langs else "fa")
+    target_language = str(getattr(langs, "target", "Persian") if langs else "Persian")
+    from .render import _is_rtl as _render_is_rtl
+
+    return _render_is_rtl(rtl_setting, target_code, target_language, None)
 def reconstruct_layout_document(
     document_dir: Path,
     *,
@@ -634,23 +655,7 @@ def reconstruct_layout_document(
     output_dir = output_dir or document_dir
 
     out_cfg = settings.output if settings else None
-    langs = settings.languages if settings else None
-    rtl_setting = getattr(out_cfg, "rtl", "auto") if out_cfg else "auto"
-    target_code = getattr(langs, "target_code", "fa") if langs else "fa"
-    target_language = getattr(langs, "target", "Persian") if langs else "Persian"
-    if rtl is not None:
-        rtl_resolved = rtl
-    elif rtl_setting == "always":
-        rtl_resolved = True
-    elif rtl_setting == "never":
-        rtl_resolved = False
-    else:
-        rtl_resolved = target_code.lower().startswith(("fa", "ar", "he")) or target_language.lower() in (
-            "persian",
-            "farsi",
-            "arabic",
-            "hebrew",
-        )
+    rtl_resolved = _resolve_rtl(settings, rtl)
     digit_policy_resolved = digit_policy or (
         getattr(out_cfg, "digit_policy", "latin") if out_cfg else "latin"
     )
@@ -704,152 +709,197 @@ def reconstruct_layout_document(
 
     tmp_root = Path(tempfile.mkdtemp(prefix="pdferry_layout_"))
     out_doc = fitz.open()
+    save_ok = False
+    tmp_out = output_path.with_suffix(output_path.suffix + ".tmp")
     try:
         for page_number in range(1, pages_total + 1):
             page_status = {"page_number": page_number, "mode": "", "reasons": []}
-            page_elements = [e for e in elements if int(e.get("page_number", 1)) == page_number]
-            page_renderable = [e for e in page_elements if str(e.get("id")) in renderable_ids]
-            page_renderable_with_translation = [
-                e for e in page_renderable if str(e.get("id")) in translation_map
-            ]
-            [e for e in page_elements if e not in page_renderable]
+            try:
+                page_elements = [e for e in elements if int(e.get("page_number", 1)) == page_number]
+                page_renderable = [e for e in page_elements if str(e.get("id")) in renderable_ids]
+                page_renderable_with_translation = [
+                    e for e in page_renderable if str(e.get("id")) in translation_map
+                ]
 
-            # ambiguous chunks intersecting this page force standard fallback
-            page_ambiguous = []
-            for chunk in ambiguous_chunks:
-                try:
-                    ps = int(chunk.get("page_start", 1))
-                    pe = int(chunk.get("page_end", ps))
-                except Exception:
-                    ps = pe = page_number
-                if ps <= page_number <= pe:
-                    page_ambiguous.append(chunk)
+                # ambiguous chunks intersecting this page force standard fallback
+                page_ambiguous = []
+                for chunk in ambiguous_chunks:
+                    try:
+                        ps = int(chunk.get("page_start", 1))
+                        pe = int(chunk.get("page_end", ps))
+                    except Exception:
+                        ps = pe = page_number
+                    if ps <= page_number <= pe:
+                        page_ambiguous.append(chunk)
 
-            # no renderable translation on page: copy original; images + untranslated preserved
-            if not page_renderable_with_translation and not page_ambiguous:
-                page_tmp = tmp_root / f"page_{page_number}.pdf"
-                _copy_page(source_pdf, page_number, page_tmp)
-                _insert_one_pdf(out_doc, page_tmp)
-                report.pages_copied_untranslated += 1
-                report.pages_rendered += 1
-                page_status["mode"] = "copied_original"
-                report.per_page.append(page_status)
-                continue
-
-            # can render layout only if EVERY renderable element with translation on page can map,
-            # and no renderable element on page is missing translation + no ambiguous multi-element chunks.
-            renderable_on_page_ids = {str(e.get("id")) for e in page_renderable}
-            missing_on_page = renderable_on_page_ids - set(translation_map)
-            can_layout = not page_ambiguous and not missing_on_page
-
-            render_items: list[dict] = []
-            if can_layout:
-                for e in page_renderable_with_translation:
-                    eid = str(e.get("id"))
-                    block = layout_by_id.get(eid) or BlockLayout(
-                        element_id=eid,
-                        page_number=page_number,
-                        type=str(e.get("type") or "paragraph"),
-                        bbox=_bbox_list(e.get("bbox")) or [0.0, 0.0, 0.0, 0.0],
-                        font_name=e.get("font_name"),
-                        font_size=float(e.get("font_size") or 11.0),
-                    )
-                    render_items.append(
-                        {
-                            "block": block,
-                            "text": translation_map[eid],
-                            "kind": str(e.get("type") or block.type),
-                        }
-                    )
-
-            page_tmp = tmp_root / f"page_{page_number}.pdf"
-            layout_attempted = can_layout and bool(render_items)
-            if layout_attempted:
-                layout_result = _render_layout_page(
-                    source_pdf=source_pdf,
-                    page_number=page_number,
-                    render_items=render_items,
-                    rtl=rtl_resolved,
-                    digit_policy=digit_policy_resolved,
-                    min_font_scale=min_font_scale,
-                    font_family=font_family_resolved,
-                    output_path=page_tmp,
-                )
-                rendered_ok = (
-                    len(layout_result["failed_ids"]) == 0 and not layout_result["page_failed_layout"]
-                )
-                report.auto_scaled_down += int(layout_result["auto_scaled_down"])
-                if rendered_ok:
-                    _insert_one_pdf(out_doc, page_tmp)
-                    report.pages_layout_rendered += 1
+                # no renderable translation on page: copy original; images + untranslated preserved
+                if not page_renderable_with_translation and not page_ambiguous:
+                    page_tmp = tmp_root / f"page_{page_number}.pdf"
+                    _copy_page(source_pdf, page_number, page_tmp)
+                    inserted = _insert_one_pdf(out_doc, page_tmp)
+                    if not inserted:
+                        page_status["reasons"].append("failed to insert original copied page")
+                        report.notes.append(f"page {page_number}: insert failed (copied_original)")
+                    else:
+                        report.pages_copied_untranslated += 1
                     report.pages_rendered += 1
-                    report.elements_layout_rendered += len(render_items)
-                    page_status["mode"] = "layout_preserved"
-                    page_status["rendered_ids"] = layout_result["rendered_ids"]
-                    page_status["auto_scaled_down"] = layout_result["auto_scaled_down"]
+                    page_status["mode"] = "copied_original"
                     report.per_page.append(page_status)
                     continue
-                page_status["reasons"].extend(layout_result["failure_reasons"][:10])  # type: ignore[union-attr]
-                page_status["failed_ids"] = layout_result["failed_ids"]
-                report.overflow_failed += len(layout_result["failed_ids"])
-                page_tmp.unlink(missing_ok=True)
-                report.pages_failed_layout += 1
-            else:
-                reasons = []
-                if page_ambiguous:
-                    reasons.append(f"{len(page_ambiguous)} multi-element chunk(s); cannot map per element")
-                if missing_on_page:
-                    reasons.append(
-                        f"{len(missing_on_page)} renderable element(s) without single-element translation"
-                    )
-                if not render_items:
-                    reasons.append("no renderable items")
-                page_status["reasons"].extend(reasons)  # type: ignore[union-attr]
 
-            # ---------------- per-page FALLBACK to standard reconstruction ----------------
-            fallback_tmp = tmp_root / f"page_{page_number}_fallback.pdf"
-            ok = _render_standard_page(
-                document_dir,
-                page_number,
-                fallback_tmp,
-                rtl=rtl_resolved,
-                digit_policy=digit_policy_resolved,
-                title=document.metadata.title if document and document.metadata.title else "PDFerry",
-            )
-            inserted = ok and _insert_one_pdf(out_doc, fallback_tmp)
-            if inserted:
-                report.pages_standard_fallback += 1
+                # can render layout only if EVERY renderable element with translation on page can map,
+                # and no renderable element is missing translation + no ambiguous multi-element chunks.
+                renderable_on_page_ids = {str(e.get("id")) for e in page_renderable}
+                missing_on_page = renderable_on_page_ids - set(translation_map)
+                can_layout = not page_ambiguous and not missing_on_page
+
+                render_items: list[dict] = []
+                if can_layout:
+                    for e in page_renderable_with_translation:
+                        eid = str(e.get("id"))
+                        block = layout_by_id.get(eid) or BlockLayout(
+                            element_id=eid,
+                            page_number=page_number,
+                            type=str(e.get("type") or "paragraph"),
+                            bbox=_bbox_list(e.get("bbox")) or [0.0, 0.0, 0.0, 0.0],
+                            font_name=e.get("font_name"),
+                            font_size=float(e.get("font_size") or 11.0),
+                        )
+                        render_items.append(
+                            {
+                                "block": block,
+                                "text": translation_map[eid],
+                                "kind": str(e.get("type") or block.type),
+                            }
+                        )
+
+                page_tmp = tmp_root / f"page_{page_number}.pdf"
+                layout_attempted = can_layout and bool(render_items)
+                if layout_attempted:
+                    layout_result = _render_layout_page(
+                        source_pdf=source_pdf,
+                        page_number=page_number,
+                        render_items=render_items,
+                        rtl=rtl_resolved,
+                        digit_policy=digit_policy_resolved,
+                        min_font_scale=min_font_scale,
+                        font_family=font_family_resolved,
+                        output_path=page_tmp,
+                    )
+                    rendered_ok = (
+                        len(layout_result["failed_ids"]) == 0 and not layout_result["page_failed_layout"]
+                    )
+                    report.auto_scaled_down += int(layout_result["auto_scaled_down"])
+                    if rendered_ok:
+                        inserted = _insert_one_pdf(out_doc, page_tmp)
+                        if inserted:
+                            report.pages_layout_rendered += 1
+                            report.pages_rendered += 1
+                            report.elements_layout_rendered += len(render_items)
+                            page_status["mode"] = "layout_preserved"
+                            page_status["rendered_ids"] = layout_result["rendered_ids"]
+                            page_status["auto_scaled_down"] = layout_result["auto_scaled_down"]
+                            report.per_page.append(page_status)
+                            continue
+                        page_status["reasons"].append("layout rendered but insert failed")
+                        report.notes.append(f"page {page_number}: layout insert failed")
+                    page_status["reasons"].extend(layout_result["failure_reasons"][:10])  # type: ignore[union-attr]
+                    page_status["failed_ids"] = layout_result["failed_ids"]
+                    report.overflow_failed += len(layout_result["failed_ids"])
+                    page_tmp.unlink(missing_ok=True)
+                    report.pages_failed_layout += 1
+                else:
+                    reasons = []
+                    if page_ambiguous:
+                        reasons.append(
+                            f"{len(page_ambiguous)} multi-element chunk(s); cannot map per element"
+                        )
+                    if missing_on_page:
+                        reasons.append(
+                            f"{len(missing_on_page)} renderable element(s) without single-element translation"
+                        )
+                    if not render_items:
+                        reasons.append("no renderable items")
+                    page_status["reasons"].extend(reasons)  # type: ignore[union-attr]
+
+                # ---------------- per-page FALLBACK to standard reconstruction ----------------
+                fallback_tmp = tmp_root / f"page_{page_number}_fallback.pdf"
+                ok = _render_standard_page(
+                    document_dir,
+                    page_number,
+                    fallback_tmp,
+                    rtl=rtl_resolved,
+                    digit_policy=digit_policy_resolved,
+                    title=document.metadata.title if document and document.metadata.title else "PDFerry",
+                )
+                inserted = ok and _insert_one_pdf(out_doc, fallback_tmp)
+                if inserted:
+                    report.pages_standard_fallback += 1
+                    report.pages_rendered += 1
+                    report.elements_fallback += len(page_renderable)
+                    page_status["mode"] = "standard_fallback"
+                else:
+                    # last resort: original page unchanged + recorded; never silently drop
+                    copy_tmp = tmp_root / f"page_{page_number}_copy.pdf"
+                    _copy_page(source_pdf, page_number, copy_tmp)
+                    copied = _insert_one_pdf(out_doc, copy_tmp)
+                    if not copied:
+                        page_status["reasons"].append(
+                            "standard render failed and original copy insert failed"
+                        )
+                        report.notes.append(f"page {page_number}: original copy insert failed")
+                    report.pages_rendered += 1
+                    # requested fallback; original copy last resort recorded
+                    report.pages_standard_fallback += 1
+                    page_status["mode"] = "standard_fallback_original_copy"
+                    page_status["reasons"].append("standard render failed; original page inserted")  # type: ignore[union-attr]
+                reasons_list = page_status.get("reasons", [])
+                report.fallback_pages.append(
+                    {
+                        "page_number": page_number,
+                        "reasons": reasons_list,
+                        "fallback": page_status["mode"],
+                    }
+                )
+                report.per_page.append(page_status)
+            except Exception as exc:
+                # per-page render must not abort the whole document
+                page_status.setdefault("reasons", []).append(f"page render error: {exc}")
+                report.notes.append(f"page {page_number}: render error: {exc}")
+                try:
+                    copy_tmp = tmp_root / f"page_{page_number}_error_copy.pdf"
+                    _copy_page(source_pdf, page_number, copy_tmp)
+                    copied = _insert_one_pdf(out_doc, copy_tmp)
+                    if copied:
+                        report.pages_standard_fallback += 1
+                    else:
+                        report.notes.append(f"page {page_number}: error fallback insert failed")
+                except Exception as copy_exc:
+                    report.notes.append(f"page {page_number}: copy fallback failed: {copy_exc}")
                 report.pages_rendered += 1
-                report.elements_fallback += len(page_renderable)
-                page_status["mode"] = "standard_fallback"
-            else:
-                # last resort: original page unchanged + recorded; never silently drop
-                copy_tmp = tmp_root / f"page_{page_number}_copy.pdf"
-                _copy_page(source_pdf, page_number, copy_tmp)
-                _insert_one_pdf(out_doc, copy_tmp)
-                report.pages_rendered += 1
-                report.pages_standard_fallback += 1  # requested fallback; original copy last resort recorded
                 page_status["mode"] = "standard_fallback_original_copy"
-                page_status["reasons"].append("standard render failed; original page inserted")  # type: ignore[union-attr]
-            reasons_list = page_status.get("reasons", [])
-            report.fallback_pages.append(
-                {
-                    "page_number": page_number,
-                    "reasons": reasons_list,
-                    "fallback": page_status["mode"],
-                }
-            )
-            report.per_page.append(page_status)
+                report.per_page.append(page_status)
+                report.fallback_pages.append(
+                    {
+                        "page_number": page_number,
+                        "reasons": page_status.get("reasons", []),
+                        "fallback": page_status["mode"],
+                    }
+                )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        out_doc.save(str(tmp_out))
+        save_ok = True
     finally:
-        out_doc.save(str(output_path))
         out_doc.close()
         shutil.rmtree(tmp_root, ignore_errors=True)
+        if save_ok:
+            tmp_out.replace(output_path)
+        else:
+            tmp_out.unlink(missing_ok=True)
 
     # images preservation check (source image count vs output image count, best-effort)
     try:
         check = fitz.open(str(output_path))
-        report.images_preserved = sum(len(p.get_images()) for p in check)  # type: ignore[attr-defined]
-        # `get_images` per page returns list; correct counting below
         report.images_preserved = 0
         for p in check:
             report.images_preserved += len(p.get_images())
@@ -857,7 +907,6 @@ def reconstruct_layout_document(
     except Exception:
         pass
 
-    report.pages_rendered = pages_total
     report_dict = asdict(report)
     report_dict["layout_info_path"] = str(layout_path)
     report_path = Path(output_dir) / LAYOUT_REPORT_FILENAME

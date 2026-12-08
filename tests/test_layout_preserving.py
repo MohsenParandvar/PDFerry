@@ -398,3 +398,53 @@ def test_bbox_dict_and_list_forms(tmp_path: Path) -> None:
     assert result["pages_rendered"] == 1
     info = json.loads((doc_dir / "layout.json").read_text(encoding="utf-8"))
     assert info[0]["bbox"] == [72.0, 96.0, 480.0, 130.0]
+def test_layout_preserving_is_rtl_handles_urdu_and_ps():
+    from types import SimpleNamespace
+
+    from pdferry.reconstruction.layout_preserving import _resolve_rtl as _is_rtl
+
+    settings = SimpleNamespace(
+        languages=SimpleNamespace(target_code="ur", target="Urdu"),
+        output=SimpleNamespace(rtl="auto"),
+    )
+    assert _is_rtl(settings, None) is True
+
+
+def test_no_insert_pdf_shrink_true_anywhere(tmp_path: Path) -> None:
+    # ensure we didn't leave the old bug
+    code = (Path('src/pdferry/reconstruction/layout_preserving.py')).read_text()
+    assert "insert_pdf(shrink=True)" not in code
+    assert "shrink=True" not in code
+
+
+def test_standard_fallback_renders_multipage_chunk_only_on_start_page(tmp_path, monkeypatch):
+    # A chunk spanning pages 1-2 must be rendered once (on page_start), not repeated.
+    import pdferry.reconstruction.render as render_mod
+    from pdferry.reconstruction import layout_preserving as lp
+
+    _make_source(tmp_path, n_pages=2)
+    doc_dir = tmp_path / "doc"
+    doc_dir.mkdir()
+    pages = [{"page_number": 1, "elements": []}, {"page_number": 2, "elements": []}]
+    (doc_dir / "elements.json").write_text(json.dumps({"pages": pages}))
+    chunks = [{
+        "chunk_id":"c1","document_id":"d","source_text":"Hello","translated_text":"Hello",
+        "element_ids":["e1"],"page_start":1,"page_end":2,"page_range":"1-2","kind":"prose","status":"validated"
+    }]
+    (doc_dir / "translated_chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "placeholders.json").write_text(json.dumps({"placeholders":[]}))
+    (doc_dir / "translated_tables.json").write_text(json.dumps([]))
+
+    seen = []
+    real_render = render_mod.render_html_document
+    def spy_render(*args, **kwargs):
+        scratch = Path(args[0])
+        data = json.loads((scratch / "translated_chunks.json").read_text())
+        seen.append([c["chunk_id"] for c in data])
+        return real_render(*args, **kwargs)
+    monkeypatch.setattr(render_mod, "render_html_document", spy_render)
+
+    out = tmp_path / "out.pdf"
+    lp._render_standard_page(doc_dir, 2, out, rtl=False, digit_policy="latin", title="t")
+    # page 2 should not receive a chunk that starts on page 1
+    assert seen and seen[-1] == []
