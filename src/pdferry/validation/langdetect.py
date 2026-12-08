@@ -151,15 +151,36 @@ def expected_script(language_code_or_name: str | None) -> str:
     return "latin"
 
 
+def _is_digit_char(ch: str) -> bool:
+    if not ch:
+        return False
+    o = ord(ch)
+    return ch.isdigit() or (0x06F0 <= o <= 0x06F9) or (0x0660 <= o <= 0x0669)
+
+
 def normalize_digits(text: str) -> str:
-    """Convert Persian (U+06F0..) and Arabic-Indic (U+0660..) digits to Latin."""
-    out = []
-    for ch in text:
+    """Convert Persian/Arabic-Indic digits and separators to Latin forms."""
+    out: list[str] = []
+    chars = list(text)
+    for i, ch in enumerate(chars):
         o = ord(ch)
         if 0x06F0 <= o <= 0x06F9:  # Persian digits
             out.append(chr(ord("0") + o - 0x06F0))
         elif 0x0660 <= o <= 0x0669:  # Arabic-Indic digits
             out.append(chr(ord("0") + o - 0x0660))
+        elif o == 0x066B:  # Arabic decimal separator
+            out.append(".")
+        elif o == 0x066C:  # Arabic thousands separator
+            out.append(",")
+        elif o == 0x066A:  # Arabic percent sign
+            out.append("%")
+        elif ch == "،":
+            prev = chars[i - 1] if i > 0 else ""
+            nxt = chars[i + 1] if i + 1 < len(chars) else ""
+            if _is_digit_char(prev) and _is_digit_char(nxt):
+                out.append(",")
+            else:
+                out.append(ch)
         else:
             out.append(ch)
     return "".join(out)

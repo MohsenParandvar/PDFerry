@@ -22,7 +22,7 @@ from .langdetect import (
 # ---------------------------------------------------------------- shared regexes
 
 _SENTENCE_FINAL = set(".!?؟!。")  # Latin + Persian + CJK sentence endings
-_TRUNCATED_TRAILING = {",", ";", "،", "؛", ":", "-", "–", "—", "(", "[", "{", "«", "“", "‘", '"', "'", "…"}
+_TRUNCATED_TRAILING = {",", ";", "،", "؛", ":", "-", "–", "—", "(", "[", "{", "«", "“", "‘", "…"}
 # abbreviations ending in '.' that don't end a sentence
 _ABBREVIATION_RE = re.compile(
     r"\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|Fig|No|Inc|Ltd|Co|Corp|Mt|Rev|Hon|Gen|Col|Sgt|Capt)\.$",
@@ -60,7 +60,10 @@ def _split_paragraphs(text: str) -> list[str]:
     stripped = text.strip()
     if not stripped:
         return []
-    return [p for p in re.split(r"\n\s*\n", stripped) if p.strip()]
+    if "\n\n" in stripped or "\r\n\r\n" in stripped:
+        return [p for p in re.split(r"\n\s*\n", stripped) if p.strip()]
+    # align with chunker (elements joined with a single "\n")
+    return [p for p in re.split(r"\n", stripped) if p.strip()]
 
 
 def _last_content_char(text: str) -> str:
@@ -79,16 +82,26 @@ def _unbalanced(text: str) -> list[str]:
     pairs = {"(": ")", "[": "]", "{": "}", "«": "»", "“": "”"}
     stack: list[str] = []
     in_double = in_single = False
-    for ch in cleaned:
+    for i, ch in enumerate(cleaned):
         if ch == '"':
             in_double = not in_double
             continue
         if ch == "'":
+            prev = cleaned[i - 1] if i > 0 else ""
+            nxt = cleaned[i + 1] if i + 1 < len(cleaned) else ""
+            if prev.isalpha() and nxt.isalpha():
+                continue  # apostrophe inside a word
             in_single = not in_single
             continue
         if ch in pairs:
             stack.append(pairs[ch])
         elif ch in pairs.values():
+            # ignore list markers like "1) " / "a) " at line start
+            if ch == ")":
+                line_start = cleaned.rfind("\n", 0, i) + 1
+                prefix = cleaned[line_start:i]
+                if re.fullmatch(r"[ \t]*(?:\d+|[a-zA-Z])", prefix):
+                    continue
             if stack and stack[-1] == ch:
                 stack.pop()
             else:
@@ -96,7 +109,7 @@ def _unbalanced(text: str) -> list[str]:
     if in_double:
         problems.append("unclosed '\"' quote")
     if in_single:
-        problems.append('unclosed "\'" quote')
+        problems.append("unclosed \"'\" quote")
     problems.extend(f"unclosed {c!r}" for c in reversed(stack))
     return problems
 
@@ -198,11 +211,13 @@ class TruncatedCheck(Validator):
             )
         last = out[-1]
         if last in _TRUNCATED_TRAILING:
-            issues.append(
-                ValidationIssue(
-                    check=self.name, message=f"output ends with trailing {last!r}; likely truncated"
+            src_last = _last_content_char(src)
+            if src_last != last:
+                issues.append(
+                    ValidationIssue(
+                        check=self.name, message=f"output ends with trailing {last!r}; likely truncated"
+                    )
                 )
-            )
         source_terminal = _last_content_char(src) in _SENTENCE_FINAL and not _ABBREVIATION_RE.search(
             src.rstrip()
         )
@@ -214,8 +229,10 @@ class TruncatedCheck(Validator):
                     detail={"source_tail": src[-30:], "translation_tail": out[-30:]},
                 )
             )
+        src_problems = _unbalanced(src)
         for problem in _unbalanced(out):
-            issues.append(ValidationIssue(check=self.name, message=f"unbalanced {problem}"))
+            if problem not in src_problems:
+                issues.append(ValidationIssue(check=self.name, message=f"unbalanced {problem}"))
         return ValidationResult(passed=not issues, issues=issues)
 
 
@@ -404,24 +421,15 @@ class LanguageCheck(Validator):
         issues: list[ValidationIssue] = []
         target = ctx.get("target_code") or ctx.get("target_language") or ctx.get("target") or ""
         expected = expected_script(str(target))
-        src_counts = script_counts(source)
+        src_clean = _strip_urls(_strip_placeholders(source))
+        out_clean = _strip_urls(_strip_placeholders(translation))
+        src_counts = script_counts(src_clean)
         src_counts.pop("other", None)
-        out_counts = script_counts(translation)
+        out_counts = script_counts(out_clean)
         out_counts.pop("other", None)
         src_letters = sum(src_counts.values())
         out_letters = sum(out_counts.values())
-        if src_letters == 0 and out_letters == 0:
-            return ValidationResult(passed=True)
-        if src_letters > 0 and out_letters == 0:
-            issues.append(
-                ValidationIssue(
-                    check=self.name,
-                    message="translation contains no letters although source has letters",
-                    detail={"target": target, "expected_script": expected},
-                )
-            )
-            return ValidationResult(passed=False, issues=issues)
-        if out_letters == 0:
+        if src_letters == 0 or out_letters == 0:
             return ValidationResult(passed=True)
         if source.strip().casefold() == translation.strip().casefold():
             issues.append(
@@ -533,7 +541,8 @@ class ScriptMixingCheck(Validator):
         target = str(ctx.get("target_code") or ctx.get("target_language") or "")
         expected = expected_script(target)
         warn_ratio = float(ctx.get("script_mixing_warn_ratio", self.warn_ratio))
-        counts = script_counts(translation)
+        out_clean = _strip_urls(_strip_placeholders(translation))
+        counts = script_counts(out_clean)
         counts.pop("other", None)
         total = sum(counts.values())
         if total == 0:

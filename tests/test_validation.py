@@ -181,8 +181,9 @@ def test_language_detection_persian_target() -> None:
     assert _failed(v, src, src) != []  # untranslated output
     assert _failed(v, src, "The library remains open.") != []  # wrong language (Latin output)
     assert _failed(v, src, "Библиотека открыта.") != []  # wrong script
-    assert _failed(v, src, "") != []  # nothing in output
-    assert _failed(v, src, "1234 !!!") != []
+    # no letters remain after stripping -> skip (placeholder/URL/number-only cases)
+    assert _failed(v, src, "") == []
+    assert _failed(v, src, "1234 !!!") == []
 
 
 def test_language_detection_english_target() -> None:
@@ -284,3 +285,34 @@ def test_validation_report_model() -> None:
     doc = DocumentValidationReport.build("d", [c])
     assert doc.chunks_total == 1 and doc.chunks_passed == 1 and doc.issues_total == 0
     assert doc.model_dump(mode="json")["chunks"][0]["chunk_id"] == "c1"
+
+def test_normalize_digits_arabic_separators_and_percent():
+    from pdferry.validation.langdetect import normalize_digits
+
+    assert normalize_digits("۱٫۵") == "1.5"
+    assert normalize_digits("۵۰٪") == "50%"
+
+
+def test_language_check_skips_placeholder_only_chunk():
+    from pdferry.validation.checks import LanguageCheck, ScriptMixingCheck
+
+    ctx = {"target_code": "fa", "target_language": "Persian"}
+    assert LanguageCheck().validate(source="See figure", translation="[[FIGURE_3]]", context=ctx).passed
+    assert ScriptMixingCheck().validate(source="See figure", translation="[[FIGURE_3]]", context=ctx).passed
+
+
+def test_truncated_check_ignores_unbalanced_when_source_has_same_issue() -> None:
+    v = TruncatedCheck()
+    # source has an unclosed paren; translation preserves it - not a translation defect
+    src = "Results (see appendix"
+    out = "نتایج (به پیوست مراجعه کنید"
+    res = v.validate(source=src, translation=out, context={})
+    assert not any("unbalanced" in i.message for i in res.issues)
+
+
+def test_truncated_check_ignores_bad_trailing_char_when_source_has_it() -> None:
+    v = TruncatedCheck()
+    # source ends with colon (heading-like); translation also ends with colon
+    res = v.validate(source="Introduction:", translation="مقدمه:", context={})
+    assert res.passed
+    assert res.issues == []
