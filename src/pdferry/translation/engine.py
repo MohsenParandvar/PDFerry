@@ -811,6 +811,45 @@ class TranslationEngine:
         self, table: Table, *, element_id: str, page_number: int | None = None
     ) -> tuple[Table, int]:
         """Translate a table cell by cell (never as free prose). Returns (translated_table, n_cells)."""
+        work = []
+        for row in table.rows:
+            for cell in row.cells:
+                if not cell.text.strip() or _is_non_translatable_cell(cell.text):
+                    continue
+                work.append(cell)
+
+        # dedupe by text, but keep per-cell reporting
+        unique_texts: list[str] = list(dict.fromkeys(c.text for c in work))
+        result_by_text: dict[str, ChunkResult] = {}
+
+        def _translate_text(text: str) -> tuple[str, ChunkResult]:
+            cell_chunk = Chunk(
+                chunk_id=(
+                    f"cell_{element_id}_"
+                    f"{source_hash_for(text, self.prompt_version, self.glossary_version)[:16]}"
+                ),
+                document_id=self.document_id,
+                source_text=text,
+                element_ids=[element_id],
+                page_start=page_number or 1,
+                page_end=page_number or 1,
+                kind="other",
+                token_count=1,
+            )
+            return text, self.translate_chunk(cell_chunk)
+
+        concurrency = max(1, self.settings.llm.concurrency)
+        if concurrency <= 1 or len(unique_texts) <= 1:
+            for text in unique_texts:
+                k, r = _translate_text(text)
+                result_by_text[k] = r
+        else:
+            with ThreadPoolExecutor(max_workers=concurrency) as ex:
+                futures = {ex.submit(_translate_text, text): text for text in unique_texts}
+                for fut in as_completed(futures):
+                    k, r = fut.result()
+                    result_by_text[k] = r
+
         new_rows = []
         cells_translated = 0
         for row in table.rows:
@@ -819,18 +858,7 @@ class TranslationEngine:
                 if not cell.text.strip() or _is_non_translatable_cell(cell.text):
                     new_cells.append(cell.model_copy())
                     continue
-                # per-cell mini chunk
-                cell_chunk = Chunk(
-                    chunk_id=f"cell_{element_id}_{cell.row}_{cell.col}",
-                    document_id=self.document_id,
-                    source_text=cell.text,
-                    element_ids=[element_id],
-                    page_start=page_number or 1,
-                    page_end=page_number or 1,
-                    kind="other",
-                    token_count=1,
-                )
-                res = self.translate_chunk(cell_chunk)
+                res = result_by_text[cell.text]
                 if res.status == TranslationStatus.FAILED and not res.translated_text:
                     translated = cell.text  # provider hard-failure -> keep original cell content
                 else:
