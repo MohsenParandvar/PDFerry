@@ -17,7 +17,7 @@ def test_prescan_cli_no_llm_and_approval_gate(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setenv("PDFERRY_APP__DATA_DIR", str(tmp_path / "data"))
     pdf = SAMPLES / "synthetic-digital-10p.pdf"
 
-    # 1) no LLM; glossary produced but NOT approved; paused
+    # 1) no LLM; glossary produced but NOT approved (gate is opt-in by default)
     r1 = runner.invoke(app, ["prescan", str(pdf), "--no-llm", "--json"])
     assert r1.exit_code == 0, r1.output
     import json
@@ -25,7 +25,7 @@ def test_prescan_cli_no_llm_and_approval_gate(tmp_path: Path, monkeypatch) -> No
     out1 = json.loads(r1.stdout)
     assert out1["llm_used"] is False
     assert out1["glossary_approved"] is False
-    assert out1["glossary_approval_required"] is True
+    assert out1["glossary_approval_required"] is False
     assert out1["chunk_count"] >= 1
     assert out1["token_counter"]
     assert "PAUSED" in out1["message"] or out1["glossary_approved"] is False

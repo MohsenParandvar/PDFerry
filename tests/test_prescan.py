@@ -96,7 +96,7 @@ def test_run_prescan_no_llm(tmp_path: Path) -> None:
     assert data["cost_estimate"]["cost_known"] is False
     assert data["token_counting_note"]
     assert data["glossary_approved"] is False
-    assert data["glossary_approval_required"] is True
+    assert data["glossary_approval_required"] is False
     # glossary versioned
     assert data["glossary"]["version"] == 1 and data["glossary"]["target_language"] == "Persian"
 
@@ -165,7 +165,7 @@ def test_prescan_apply_ignores_stale_marker_when_glossary_regenerated(
 
     res = run_prescan_for_pdf(pdf=pdf, settings=settings, use_llm=False)
     assert res["glossary_approved"] is False
-    assert res["glossary_approval_required"] is True
+    assert res["glossary_approval_required"] is False
 
 def test_llm_candidates_unwraps_object_terms(tmp_path: Path) -> None:
     from pdferry.llm_providers import ChatResult

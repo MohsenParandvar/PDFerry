@@ -177,6 +177,46 @@ def content_to_text(content: Any) -> str:
     return str(content)
 
 
+def derive_health_url(profile: ProviderProfile) -> str | None:
+    if profile.health_url:
+        return str(profile.health_url)
+    base = (profile.base_url or "").rstrip("/")
+    if not base:
+        return None
+    root = base[:-3] if base.endswith("/v1") else base
+    return root + "/health"
+
+
+def check_health(profile: ProviderProfile, *, timeout: float = 5.0) -> dict[str, Any]:
+    """GET health endpoint. Tolerates unknown/missing fields; returns normalized info."""
+    url = derive_health_url(profile)
+    if not url:
+        return {"ok": False, "reachable": False, "error": "no health_url/base_url configured", "url": None}
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(url)
+        data: dict[str, Any] = {}
+        try:
+            parsed = resp.json()
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {"raw": (resp.text or "")[:300]}
+        status = data.get("status")
+        return {
+            "ok": resp.status_code < 400 and (status in (None, "ok", "OK") or resp.status_code == 200),
+            "reachable": True,
+            "status_code": resp.status_code,
+            "status": status,
+            "busy": data.get("busy"),
+            "waiting": data.get("waiting"),
+            "url": url,
+            "raw": data,
+        }
+    except Exception as exc:
+        return {"ok": False, "reachable": False, "error": f"{type(exc).__name__}: {exc}", "url": url}
+
+
 class ChatClient(ABC):
     """Minimal common interface implemented by every LLM provider."""
 

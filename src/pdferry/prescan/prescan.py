@@ -70,7 +70,6 @@ def run_prescan(
 
     notes: list[str] = []
     chat: ChatClient | None = None
-    llm_used = False
     if use_llm:
         chat = create_chat_client(
             provider, timeout=settings.llm.timeout_seconds, max_retries=settings.llm.max_retries
@@ -80,14 +79,7 @@ def run_prescan(
                 "LLM unavailable (no base_url/model); prescan degraded to heuristics; llm_used=false."
             )
             chat = None
-        else:
-            # probe availability honestly with a tiny call; degrade + record on failure
-            try:
-                chat.complete([{"role": "user", "content": "ping"}], temperature=0.0, max_tokens=1)
-                llm_used = True
-            except LLMUnavailable as exc:
-                notes.append(f"LLM probe failed: {exc}; prescan degraded to heuristics; llm_used=false.")
-                chat = None
+        # No throwaway "ping" call: real work below either succeeds or degrades on its own.
 
     glossary_path = output_dir / GLOSSARY_FILENAME
     existing_glossary: Glossary | None = None
@@ -130,6 +122,8 @@ def run_prescan(
     # ---- summaries + style ----
     summaries = summarize(document, stats.chapters, chat, source_lang=langs.source, target_lang=langs.target)
     sg = style_guide(document, chat, source_lang=langs.source, target_lang=langs.target)
+    # Honest accounting: only real LLM work counts, not a connectivity probe.
+    llm_used = bool(llm_terms or summaries.llm_used or sg.llm_used)
 
     # ---- do-not-translate ----
     dnt = sorted({t.source for t in glossary.terms if t.do_not_translate})

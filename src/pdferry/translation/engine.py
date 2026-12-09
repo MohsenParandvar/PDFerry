@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -42,14 +43,28 @@ from .providers.base import TranslationProvider
 TABLE_PLACEHOLDER_KIND = "TABLE"
 
 
-def source_hash_for(text: str, prompt_version: str, glossary_version: str | None) -> str:
-    """roadmap source_hash = hash(source text + prompt version + glossary version)."""
+def source_hash_for(
+    text: str,
+    prompt_version: str,
+    glossary_version: str | None,
+    *,
+    model: str | None = None,
+    target_language: str | None = None,
+    extra_body: dict | None = None,
+) -> str:
+    """roadmap source_hash = hash(source text + prompt version + glossary version + model/target/extra)."""
     h = hashlib.sha256()
     h.update(text.encode("utf-8"))
     h.update(b"\x00")
     h.update((prompt_version or "").encode("utf-8"))
     h.update(b"\x00")
     h.update((glossary_version or "").encode("utf-8"))
+    h.update(b"\x00")
+    h.update((model or "").encode("utf-8"))
+    h.update(b"\x00")
+    h.update((target_language or "").encode("utf-8"))
+    h.update(b"\x00")
+    h.update(json.dumps(extra_body or {}, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     return h.hexdigest()
 
 
@@ -204,10 +219,18 @@ class TranslationEngine:
         chapter_summary: str | None = None,
         style_guide: str | None = None,
         document_type: str = "document",
+        shash: str | None = None,
     ) -> ChunkResult:
         cid = chunk.chunk_id
         source_text = chunk.source_text
-        shash = source_hash_for(source_text, self.prompt_version, self.glossary_version)
+        shash = shash or source_hash_for(
+            source_text,
+            self.prompt_version,
+            self.glossary_version,
+            model=self.model_name,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+        )
 
         validation_on = bool(self.settings.validation.enabled)
         checks = list(self.settings.validation.checks)
@@ -257,7 +280,7 @@ class TranslationEngine:
 
         # ---------- response cache ----------
         prompt_hash = hashlib.sha256(
-            ((style_guide or "") + (context_previous or "")).encode("utf-8")
+            ((style_guide or "") + "\x00" + (context_previous or "")).encode("utf-8")
         ).hexdigest()
         key = cache_key(
             source_text=source_text,
@@ -265,6 +288,10 @@ class TranslationEngine:
             glossary_version=self.glossary_version,
             model=self.model_name,
             prompt_hash=prompt_hash,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+            temperature=self.settings.llm.temperature,
+            refine=self.settings.llm.two_pass_refine,
         )
         if self.cache is not None:
             hit = self.cache.get(key)
@@ -393,6 +420,7 @@ class TranslationEngine:
                     translation=translation,
                     resp=resp,
                     provider_name=provider_for_attempt.name,
+                    cacheable=provider_for_attempt is self.provider,
                 )
                 return ChunkResult(
                     chunk_id=cid,
@@ -444,6 +472,7 @@ class TranslationEngine:
                     translation=translation,
                     resp=resp,
                     provider_name=provider_for_attempt.name,
+                    cacheable=provider_for_attempt is self.provider,
                 )
 
             if outcome.passed or val_retry_count >= max_val_retries:
@@ -528,7 +557,11 @@ class TranslationEngine:
         translation: str,
         resp: ChunkResult,
         provider_name: str,
+        cacheable: bool = True,
     ) -> None:
+        # Results from an escalation provider must not be stored under the primary model's key.
+        if not cacheable:
+            return
         self.memory.add(source_text, translation)
         if self.cache is not None:
             self.cache.put(
@@ -544,6 +577,41 @@ class TranslationEngine:
                     cost_usd=resp.cost_usd,
                 )
             )
+
+    def _wait_for_health_if_needed(self, provider: TranslationProvider | None = None) -> None:
+        provider = provider or self.provider
+        profile = getattr(provider, "profile", None)
+        if profile is None:
+            return
+        kind = (getattr(profile, "kind", "") or "").lower()
+        wait = bool(getattr(profile, "wait_when_busy", False))
+        if kind in ("garlic", "garlic-llm"):
+            wait = True  # garlic default: slow single-request server
+            # allow explicit opt-out via env/config if set to false? profile stores bool; default is false
+            # so only force True when using garlic kind (documented default)
+        if not wait:
+            return
+        from ..llm_providers.base import check_health
+
+        poll = float(getattr(profile, "health_poll_seconds", 2.0) or 2.0)
+        max_wait = float(getattr(profile, "health_max_wait_seconds", 300.0) or 300.0)
+        waited = 0.0
+        while waited <= max_wait:
+            health = check_health(profile, timeout=min(5.0, max_wait + 1))
+            if not health.get("reachable"):
+                # do not abort in-progress run because of health probe alone
+                return
+            if not health.get("busy"):
+                return
+            time.sleep(poll)
+            waited += poll
+
+    def _effective_concurrency(self) -> int:
+        profile = getattr(self.provider, "profile", None)
+        kind = (getattr(profile, "kind", "") or "").lower() if profile else ""
+        if kind in ("garlic", "garlic-llm"):
+            return 1
+        return max(1, self.settings.llm.concurrency)
 
     def _call_provider(
         self,
@@ -563,7 +631,14 @@ class TranslationEngine:
         provider = provider or self.provider
         cid = chunk.chunk_id
         source_text = chunk.source_text
-        shash = shash or source_hash_for(source_text, self.prompt_version, self.glossary_version)
+        shash = shash or source_hash_for(
+            source_text,
+            self.prompt_version,
+            self.glossary_version,
+            model=self.model_name,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+        )
         glossary_subset = glossary_subset or {}
 
         request = build_translation_request(
@@ -592,6 +667,7 @@ class TranslationEngine:
 
         self.limiter.acquire()
         try:
+            self._wait_for_health_if_needed(provider)
             resp = provider.translate(request)
             translation = resp.translation
             if self.settings.llm.two_pass_refine:
@@ -654,10 +730,23 @@ class TranslationEngine:
         prev_source_by_id = {c.chunk_id: c.source_text for c in chunks}
         order = {c.chunk_id: i for i, c in enumerate(chunks)}
 
+        session_results: dict[str, ChunkResult] = {}
+        self.session_chunk_results = session_results
+
+        # Compute each source hash once and reuse it for resume, prompt and checkpoint.
+        source_hashes: dict[str, str] = {}
         # filter out finished (resume)
         todo: list[Chunk] = []
         for chunk in chunks:
-            shash = source_hash_for(chunk.source_text, self.prompt_version, self.glossary_version)
+            shash = source_hash_for(
+                chunk.source_text,
+                self.prompt_version,
+                self.glossary_version,
+                model=self.model_name,
+                target_language=self.langs.target,
+                extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+            )
+            source_hashes[chunk.chunk_id] = shash
             if self.store.is_finished(
                 chunk.chunk_id, self.document_id, shash, self.prompt_version, self.glossary_version
             ):
@@ -665,6 +754,17 @@ class TranslationEngine:
                 existing = self.store.latest(chunk.chunk_id, self.document_id)
                 if existing:
                     results.append(existing)
+                    session_results[chunk.chunk_id] = ChunkResult(
+                        chunk_id=chunk.chunk_id,
+                        status=existing.status,
+                        translated_text=existing.translated_text,
+                        validation_passed=existing.status
+                        in (
+                            TranslationStatus.VALIDATED,
+                            TranslationStatus.APPROVED,
+                            TranslationStatus.TRANSLATED,
+                        ),
+                    )
                 continue
             todo.append(chunk)
 
@@ -681,20 +781,18 @@ class TranslationEngine:
             except Exception:
                 return None
 
-        concurrency = max(1, self.settings.llm.concurrency)
+        concurrency = self._effective_concurrency()
 
         def _work(chunk: Chunk) -> tuple[Chunk, ChunkResult]:
             res = self.translate_chunk(
                 chunk,
-                context_previous=_prev_source(chunk),
+                context_previous=_prev_source(chunk) if self.settings.chunking.include_previous_context else None,
                 chapter_summary=_chapter_summary(chunk),
                 style_guide=style_guide,
                 document_type=document_type,
+                shash=source_hashes[chunk.chunk_id],
             )
             return chunk, res
-
-        session_results: dict[str, ChunkResult] = {}
-        self.session_chunk_results = session_results
 
         completed: list[tuple[Chunk, ChunkResult]] = []
         if concurrency <= 1 or len(todo) <= 1:
@@ -702,7 +800,7 @@ class TranslationEngine:
                 _c, _r = _work(chunk)
                 completed.append((_c, _r))
                 session_results[_c.chunk_id] = _r
-                self._checkpoint(_c, _r, results, report)  # checkpoint after each chunk
+                self._checkpoint(_c, _r, results, report, shash=source_hashes[_c.chunk_id])
         else:
             with ThreadPoolExecutor(max_workers=concurrency) as ex:
                 futures = {ex.submit(_work, c): c for c in todo}
@@ -710,7 +808,7 @@ class TranslationEngine:
                     chunk, res = fut.result()
                     completed.append((chunk, res))
                     session_results[chunk.chunk_id] = res
-                    self._checkpoint(chunk, res, results, report)  # checkpoint after each chunk
+                    self._checkpoint(chunk, res, results, report, shash=source_hashes[chunk.chunk_id])
 
         # keep stable ordering for returned results
         results.sort(key=lambda t: order.get(t.chunk_id, 0))
@@ -719,9 +817,21 @@ class TranslationEngine:
         return results, report
 
     def _checkpoint(
-        self, chunk: Chunk, res: ChunkResult, results: list[StoredTranslation], report: TranslationReport
+        self,
+        chunk: Chunk,
+        res: ChunkResult,
+        results: list[StoredTranslation],
+        report: TranslationReport,
+        shash: str | None = None,
     ) -> None:
-        shash = source_hash_for(chunk.source_text, self.prompt_version, self.glossary_version)
+        shash = shash or source_hash_for(
+            chunk.source_text,
+            self.prompt_version,
+            self.glossary_version,
+            model=self.model_name,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+        )
 
         def _record(
             *,
@@ -823,11 +933,17 @@ class TranslationEngine:
         result_by_text: dict[str, ChunkResult] = {}
 
         def _translate_text(text: str) -> tuple[str, ChunkResult]:
+            _extra = getattr(getattr(self.provider, "profile", None), "extra_body", None)
+            _sh = source_hash_for(
+                text,
+                self.prompt_version,
+                self.glossary_version,
+                model=self.model_name,
+                target_language=self.langs.target,
+                extra_body=_extra,
+            )
             cell_chunk = Chunk(
-                chunk_id=(
-                    f"cell_{element_id}_"
-                    f"{source_hash_for(text, self.prompt_version, self.glossary_version)[:16]}"
-                ),
+                chunk_id=f"cell_{element_id}_{_sh[:16]}",
                 document_id=self.document_id,
                 source_text=text,
                 element_ids=[element_id],
@@ -838,7 +954,7 @@ class TranslationEngine:
             )
             return text, self.translate_chunk(cell_chunk)
 
-        concurrency = max(1, self.settings.llm.concurrency)
+        concurrency = self._effective_concurrency()
         if concurrency <= 1 or len(unique_texts) <= 1:
             for text in unique_texts:
                 k, r = _translate_text(text)

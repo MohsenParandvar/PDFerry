@@ -299,6 +299,70 @@ def build_validation_report(
     return doc_report.model_dump(mode="json")
 
 
+def build_report_from_results(
+    *,
+    document_id: str,
+    out: Path,
+    chunks: list[Chunk],
+    results: dict[str, ChunkResult],
+    versions: dict[str, int] | None = None,
+) -> dict:
+    """Write validation_report.json from results already produced during translation.
+
+    No PDF re-hash, no re-reading of chunks, no repeated rule checks and no extra
+    reviewer calls. This is the normal path for `translate`; `validate` keeps the
+    standalone re-check path for stored translations.
+    """
+    versions = versions or {}
+    records: list[ChunkValidationReport] = []
+    for chunk in chunks:
+        res = results.get(chunk.chunk_id)
+        rec = ChunkValidationReport(
+            chunk_id=chunk.chunk_id,
+            kind=chunk.kind.value,
+            page_start=chunk.page_start,
+            page_end=chunk.page_end,
+            page_range=chunk.page_range,
+            chapter=chunk.chapter,
+            section=chunk.section,
+            source_excerpt=_source_excerpt(chunk.source_text),
+            translation_version=versions.get(chunk.chunk_id),
+        )
+        if res is None:
+            rec.has_translation = False
+            rec.passed = False
+            rec.flagged = True
+            rec.checks_failed = ["empty"]
+            rec.status = "pending"
+            rec.issues = [ValidationIssue(check="empty", message="no translation produced", severity="error")]
+        else:
+            rec.status = res.status.value
+            rec.passed = res.validation_passed
+            rec.flagged = bool(res.validation_issues)
+            rec.checks_run = res.validation_checks_run
+            rec.checks_failed = res.validation_checks_failed
+            rec.checks_warnings = res.validation_checks_warnings
+            rec.issues = res.validation_issues
+            rec.attempts = len(res.attempts)
+            rec.retries = res.retry_count
+            rec.has_translation = bool(res.translated_text)
+            if res.llm_review:
+                rec.llm_review = LLMReviewVerdict.model_validate(res.llm_review)
+            rec.llm_review_skipped_reason = res.llm_review_skipped_reason
+        records.append(rec)
+
+    doc_report = DocumentValidationReport.build(
+        document_id,
+        records,
+        notes=[
+            "Built from the validation already run during translation; no second pass.",
+            "Rule checks are deterministic; LLM review is opt-in and only ran on flagged chunks.",
+        ],
+    )
+    doc_report.save(out / VALIDATION_REPORT_FILENAME)
+    return doc_report.model_dump(mode="json")
+
+
 def validate_for_pdf(
     *,
     pdf: Path,

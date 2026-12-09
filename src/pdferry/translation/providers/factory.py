@@ -16,11 +16,17 @@ def create_translation_provider(
     json_mode: bool = True,
     name: str | None = None,
 ) -> ChatTranslationProvider:
+    # Per-profile override; garlic defaults to False (response_format unverified on observed server).
+    effective_json_mode = json_mode
+    if profile.json_mode is not None:
+        effective_json_mode = bool(profile.json_mode)
+    elif (profile.kind or "").lower() in ("garlic", "garlic-llm"):
+        effective_json_mode = False
     chat = create_chat_client(profile, timeout=timeout, max_retries=max_retries)
     return ChatTranslationProvider(
         chat,
         profile=profile,
         temperature=temperature,
-        json_mode=json_mode,
+        json_mode=effective_json_mode,
         name=name or chat.name,
     )

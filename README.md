@@ -144,3 +144,24 @@ uv run pytest
 ```
 
 Decisions are recorded in `docs/decisions.md`. Baseline comparison in `docs/baseline.md`. **User guide:** `docs/user-guide.md`. Phase reports + RTL checklist + full-scale in `docs/`.
+
+## Garlic LLM (OpenAI-compatible LAN server, example)
+
+PDFerry supports a generic `garlic` provider kind (OpenAI-compatible + streaming/health-wait defaults; no built-in model/endpoint/key). Probe the server first:
+
+```bash
+uv run python scripts/probe_garlic.py --base-url http://192.168.1.8:8080/v1 --model Qwen3.5-9B
+uv run pdferry llm-check --provider garlic --model Qwen3.5-9B --base-url http://192.168.1.8:8080/v1
+```
+
+Example `.env` (example only, not defaults):
+
+```env
+PDFERRY_LLM__PROVIDER=garlic
+PDFERRY_LLM__PROVIDERS__GARLIC__KIND=garlic
+PDFERRY_LLM__PROVIDERS__GARLIC__BASE_URL=http://192.168.1.8:8080/v1
+PDFERRY_LLM__PROVIDERS__GARLIC__MODEL=Qwen3.5-9B
+PDFERRY_LLM__PROVIDERS__GARLIC__EXTRA_BODY={"chat_template_kwargs":{"enable_thinking":false}}
+```
+
+Generic profile options: `stream`, `json_mode`, `extra_body`, `health_url`, `wait_when_busy`, `health_poll_seconds`, `health_max_wait_seconds`.

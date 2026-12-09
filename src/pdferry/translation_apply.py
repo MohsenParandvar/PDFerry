@@ -10,7 +10,7 @@ from .chunking import Chunk, chunk_document
 from .config import Settings
 from .prescan import Glossary
 from .prescan.prescan import GLOSSARY_FILENAME
-from .prescan_apply import CHUNKS_FILENAME, _document_dir, _load_or_extract
+from .prescan_apply import CHUNKS_FILENAME, PLACEHOLDERS_FILENAME, _document_dir, _load_or_extract
 from .storage import SQLiteTranslationStore
 from .tokenization import make_token_counter
 from .translation import TranslationEngine, create_translation_provider
@@ -29,12 +29,14 @@ def _load_chunks(settings: Settings, document, out: Path, provider_model: str) -
     if chunks_path.exists():
         return [Chunk.model_validate(c) for c in json.loads(chunks_path.read_text(encoding="utf-8"))]
     counter = make_token_counter(model=provider_model)
-    chunks, _ = chunk_document(
+    chunks, pmap = chunk_document(
         document,
         target_tokens=settings.chunking.target_tokens,
         max_tokens=settings.chunking.max_tokens,
         counter=counter,
     )
+    # Reconstruction needs this even when translate runs without a prior prescan.
+    (out / PLACEHOLDERS_FILENAME).write_text(pmap.model_dump_json(indent=2), encoding="utf-8")
     return chunks
 
 
@@ -109,8 +111,36 @@ def translate_for_pdf(
             prompt_version=provider_profile.prompt_version,
         )
 
-    storage_dir = output_dir / settings.storage.translations_dirname
-    storage_dir.mkdir(parents=True, exist_ok=True)
+    if (
+        (provider_profile.kind or "").lower() in ("garlic", "garlic-llm")
+        and settings.chunking.target_tokens > 800
+    ):
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "garlic provider selected but chunking.target_tokens=%s (>800); "
+            "consider smaller chunks for slow hardware",
+            settings.chunking.target_tokens,
+        )
+
+    # Optional health preflight (garlic/health-enabled profiles)
+    if (
+        provider_profile.health_url
+        or (provider_profile.kind or "").lower() in ("garlic", "garlic-llm")
+        or provider_profile.wait_when_busy
+    ):
+        from .llm_providers.base import check_health
+
+        health = check_health(provider_profile)
+        if not health.get("reachable"):
+            raise RuntimeError(
+                f"LLM health check failed before translation: {health.get('error')} (url={health.get('url')})"
+            )
+        if not health.get("ok"):
+            import logging
+
+            logging.getLogger(__name__).warning("LLM health not ok before translation: %s", health)
+
     db_path = output_dir / settings.storage.sqlite_filename
 
     chapter_summaries = {}
@@ -184,20 +214,13 @@ def translate_for_pdf(
             engine.cache.flush()  # durable response cache at checkpoint end
         totals = store.totals(doc_id)
         counts = store.counts_by_status(doc_id)
+        latest_by_chunk = store.latest_for_document(doc_id)
+        version_by_chunk = {cid: t.version for cid, t in latest_by_chunk.items()}
 
-        # versioned JSON translations store alongside SQLite
-        (storage_dir / "translations.json").write_text(
-            json.dumps(
-                [t.model_dump(mode="json") for t in store.latest_for_document(doc_id).values()],
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
         # translated chunks output (for reconstruction; originals untouched)
         translated_chunks = []
         for c in chunks:
-            t = store.latest(c.chunk_id, doc_id)
+            t = latest_by_chunk.get(c.chunk_id)
             translated_chunks.append(
                 {
                     **c.model_dump(mode="json"),
@@ -224,17 +247,16 @@ def translate_for_pdf(
     # separate error counters (OCR vs translation)
     report_dict["translation_error_count"] = report.translation_errors
 
-    # ---- Phase-4 QA: per-chunk + per-document validation report ----
+    # ---- Validation report from work already done (no second pass) ----
     if validation_on:
-        from .validation_apply import validate_for_pdf
+        from .validation_apply import build_report_from_results
 
-        validation_report = validate_for_pdf(
-            pdf=Path(pdf),
-            settings=settings,
-            provider_name=provider_name,
-            in_memory_results=engine.session_chunk_results,
-            mark_status=False,
-            output_dir=output_dir,
+        validation_report = build_report_from_results(
+            document_id=doc_id,
+            out=output_dir,
+            chunks=chunks,
+            results=engine.session_chunk_results,
+            versions=version_by_chunk,
         )
         report_dict["validation_enabled"] = True
         report_dict["validation_report_path"] = str(output_dir / "validation_report.json")

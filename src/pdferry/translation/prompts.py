@@ -6,6 +6,7 @@ feeds `source_hash` + cache keys. Provider-independent. No provider-specific cod
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 from ..config import REPO_ROOT
@@ -32,6 +33,7 @@ def _prompts_dir() -> Path:
     return Path.cwd() / "config" / "prompts"
 
 
+@lru_cache(maxsize=32)
 def load_template(name: str, version: str = "v1") -> PromptTemplate:
     """Load `<name>.<version>.txt`. `name` like 'translate.system' -> translate.v1.system.txt."""
     # name forms: "translate.system" or "translate_system"

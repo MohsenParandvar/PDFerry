@@ -19,8 +19,18 @@ from pydantic import BaseModel
 
 
 def cache_key(
-    *, source_text: str, prompt_version: str, glossary_version: str | None, model: str, prompt_hash: str
+    *,
+    source_text: str,
+    prompt_version: str,
+    glossary_version: str | None,
+    model: str,
+    prompt_hash: str,
+    target_language: str | None = None,
+    extra_body: dict | None = None,
+    temperature: float | None = None,
+    refine: bool = False,
 ) -> str:
+    # Everything that changes the translation response must be part of the key.
     payload = json.dumps(
         {
             "source": source_text,
@@ -28,6 +38,10 @@ def cache_key(
             "glossary_version": glossary_version,
             "model": model,
             "prompt_hash": prompt_hash,
+            "target_language": target_language,
+            "extra_body": extra_body or {},
+            "temperature": temperature,
+            "refine": refine,
         },
         ensure_ascii=False,
         sort_keys=True,

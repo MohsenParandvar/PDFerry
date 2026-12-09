@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import dotenv_values
 from pydantic import BaseModel, Field
 
 ENV_PREFIX = "PDFERRY_"
@@ -47,7 +48,6 @@ class AppConfig(BaseModel):
     data_dir: str = "data"
     logs_dir: str = "logs"
     log_level: str = "INFO"
-    sample_dir: str = "samples"
 
     def data_path(self, *parts: str) -> Path:
         return REPO_ROOT / self.data_dir / Path(*parts)
@@ -77,6 +77,14 @@ class ProviderProfile(BaseModel):
     input_price_per_1m: float = 0.0
     output_price_per_1m: float = 0.0
     prompt_version: str = "v1"
+    # Generic optional shape/transport knobs (usable by any compatible profile).
+    stream: bool | None = None
+    json_mode: bool | None = None
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    health_url: str | None = None
+    wait_when_busy: bool = False
+    health_poll_seconds: float = 2.0
+    health_max_wait_seconds: float = 300.0
 
     def resolve_api_key(self) -> str | None:
         """Return the API key from the environment, or None. Never reads secrets from YAML."""
@@ -104,10 +112,8 @@ class LLMConfig(BaseModel):
     timeout_seconds: float = 120.0
     concurrency: int = 4
     rate_limit_rps: float = 2.0
-    backoff_base_seconds: float = 1.0
-    backoff_max_seconds: float = 30.0
     json_mode: bool = True
-    two_pass_refine: bool = False  # optional two-pass refine mode (roadmap 8.4)
+    two_pass_refine: bool = False  # optional second LLM pass; off by default
     cache_persist_every: int = 25  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
@@ -142,15 +148,14 @@ class LLMConfig(BaseModel):
 class ChunkingConfig(BaseModel):
     target_tokens: int = 1500
     max_tokens: int = 2000
-    min_tokens: int = 1
-    context_previous_chunks: int = 1
+    include_previous_context: bool = False  # off: prior chunk is a large, costly prompt prefix
 
 
 class PrescanConfig(BaseModel):
+    use_llm: bool = False  # deterministic by default; opt in with --use-llm
     max_glossary_candidates: int = 200
-    require_glossary_approval: bool = True
+    require_glossary_approval: bool = False
     approval_file: str = "glossary.approved"
-    skip_glossary_approval_flag: bool = False
 
 
 class ExtractionConfig(BaseModel):
@@ -171,7 +176,6 @@ class ExtractionConfig(BaseModel):
 
 
 class OutputConfig(BaseModel):
-    format: str = "pdf"
     digit_policy: str = "latin"  # latin | persian
     font_family: str = "Vazirmatn"
     font_path: str | None = None
@@ -183,7 +187,6 @@ class OutputConfig(BaseModel):
 
 class StorageConfig(BaseModel):
     sqlite_filename: str = "translations.db"
-    translations_dirname: str = "translations"
 
 
 class ValidationConfig(BaseModel):
@@ -283,6 +286,22 @@ def load_yaml_config(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as fh:
         loaded = yaml.safe_load(fh)
     return loaded or {}
+
+
+def dotenv_environ() -> dict[str, str]:
+    """Read .env (repo root, then cwd) as an env dict without mutating os.environ.
+
+    Real process environment variables always win over .env values. Intended for
+    CLI startup; library callers can pass an explicit ``environ`` to ``load_settings``.
+    """
+    merged: dict[str, str] = {}
+    for candidate in (REPO_ROOT / ".env", Path.cwd() / ".env"):
+        if candidate.is_file():
+            for key, value in dotenv_values(candidate).items():
+                if value is not None and key not in merged:
+                    merged[key] = value
+    merged.update(os.environ)
+    return merged
 
 
 def load_settings(config_path: Path | str | None = None, environ: dict[str, str] | None = None) -> Settings:

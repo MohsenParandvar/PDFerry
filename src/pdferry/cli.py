@@ -26,7 +26,10 @@ app = typer.Typer(
 
 def settings() -> Settings:
     # load fresh each call; env overrides are read per invocation (testable, no stale cache)
-    return load_settings()
+    # CLI startup also reads a repo-root/cwd .env as a base layer; real env vars win.
+    from .config import dotenv_environ
+
+    return load_settings(environ=dotenv_environ())
 
 
 def _settings_with_llm_overrides(
@@ -71,6 +74,55 @@ def version() -> None:
     )
     typer.echo(f"extractor: {s.extraction.extractor}")
     typer.echo(f"config: {s.config_path}")
+
+
+@app.command("llm-check")
+def llm_check(
+    provider: str = typer.Option(None, "--provider", help="provider profile or kind."),
+    model: str = typer.Option(None, "--model", help="override model."),
+    base_url: str = typer.Option(None, "--base-url", help="override base URL."),
+    json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+) -> None:
+    """Check configured LLM provider reachability/health."""
+    from .config import ProviderProfile
+    from .llm_providers.base import check_health
+
+    cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
+    try:
+        profile = cfg.llm.active_provider(provider)
+    except KeyError:
+        # Allow ad-hoc check: --provider <kind> --model ... --base-url ...
+        if model and base_url and provider:
+            profile = ProviderProfile(kind=provider, base_url=base_url, model=model)
+        else:
+            raise
+    # apply ad-hoc overrides if profile came from config
+    if model or base_url:
+        profile = profile.model_copy(update={
+            **({"model": model} if model else {}),
+            **({"base_url": base_url} if base_url else {}),
+        })
+    health = check_health(profile)
+    result = {
+        "provider": provider or cfg.llm.provider or cfg.llm.active,
+        "kind": profile.kind,
+        "model": profile.model,
+        "base_url": profile.base_url,
+        **health,
+    }
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        typer.echo(f"provider: {result['provider']} kind={profile.kind}")
+        typer.echo(f"model: {profile.model}")
+        typer.echo(f"base_url: {profile.base_url}")
+        typer.echo(f"health_url: {health.get('url')}")
+        typer.echo(f"reachable: {health.get('reachable')}")
+        typer.echo(f"status: {health.get('status')}")
+        typer.echo(f"busy: {health.get('busy')}")
+        typer.echo(f"waiting: {health.get('waiting')}")
+        if health.get('error'):
+            typer.echo(f"error: {health.get('error')}")
 
 
 @app.command()
@@ -168,8 +220,8 @@ def prescan(
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="explicitly skip glossary approval gate."
     ),
-    no_llm: bool = typer.Option(
-        False, "--no-llm", help="do not call an LLM; use heuristics only (recorded)."
+    use_llm: bool | None = typer.Option(
+        None, "--use-llm/--no-llm", help="opt into LLM prescan enrichment (default: off)."
     ),
     provider: str = typer.Option(
         None, "--provider", help="provider profile or kind (e.g. ollama|deepseek|anthropic|openai)."
@@ -190,7 +242,7 @@ def prescan(
         pdf=Path(pdf),
         settings=cfg,
         extractor=extractor,
-        use_llm=not no_llm,
+        use_llm=cfg.prescan.use_llm if use_llm is None else use_llm,
         provider_name=provider,
         approve=approve,
         skip_glossary_approval=skip_glossary_approval,
@@ -240,7 +292,9 @@ def translate(
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="explicitly bypass glossary approval gate."
     ),
-    two_pass_refine: bool = typer.Option(False, "--two-pass-refine", help="optional two-pass refine mode."),
+    two_pass_refine: bool | None = typer.Option(
+        None, "--two-pass-refine/--no-two-pass-refine", help="optional second LLM pass (default: config)."
+    ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
     """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
@@ -501,7 +555,9 @@ def run_all(
     provider: str = typer.Option(None, "--provider", help="provider profile or kind."),
     model: str = typer.Option(None, "--model", help="override the model id for this run."),
     base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
-    no_llm: bool = typer.Option(False, "--no-llm", help="prescan without LLM."),
+    use_llm: bool | None = typer.Option(
+        None, "--use-llm/--no-llm", help="opt into LLM prescan enrichment (default: off)."
+    ),
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="bypass glossary gate."
     ),
@@ -522,7 +578,7 @@ def run_all(
             pdf=pdf_path,
             settings=cfg,
             extractor=None,
-            use_llm=not no_llm,
+            use_llm=cfg.prescan.use_llm if use_llm is None else use_llm,
             provider_name=provider,
             approve=False,
             skip_glossary_approval=skip_glossary_approval,
@@ -537,7 +593,9 @@ def run_all(
             skip_glossary_approval=skip_glossary_approval,
         )
 
-        doc_id, out = _document_dir(pdf_path)
+        # Reuse the id/output dir computed by prescan; do not re-hash the PDF.
+        doc_id = str(results["prescan"]["document_id"])
+        out = Path(results["prescan"]["output_dir"])
         document = None
         if (out / "elements.json").exists():
             try:

@@ -10,7 +10,6 @@ app:
   data_dir: data            # per-document outputs (elements.json, prescan.json, chunks, logs, db)
   logs_dir: logs            # structured per-document log files live here
   log_level: INFO
-  sample_dir: samples
 
 # --- Languages (default English -> Persian; configurable) ---
 languages:
@@ -36,10 +35,8 @@ llm:
   timeout_seconds: 120
   concurrency: 4            # max parallel in-flight requests
   rate_limit_rps: 2.0       # requests/second ceiling (simple token bucket)
-  backoff_base_seconds: 1.0
-  backoff_max_seconds: 30.0
   json_mode: true           # request JSON structured output when supported
-  cache_persist_every: 1    # response-cache disk flushes per N puts; SQLite checkpoints every chunk
+  cache_persist_every: 25   # batch cache writes; SQLite checkpoints every chunk for resume safety
   providers:
     # Local models via Ollama (no key needed by default).
     ollama:
@@ -97,17 +94,16 @@ llm:
 
 # --- Chunking ---
 chunking:
-  target_tokens: 1500       # 1000-2000 per roadmap
+  target_tokens: 1500       # soft target; hard cap below
   max_tokens: 2000
-  min_tokens: 1
-  context_previous_chunks: 1
+  include_previous_context: false  # opt-in; previous chunk roughly doubles prompt size
 
-# --- Pre-scan ---
+# --- Pre-scan (deterministic by default; --use-llm opts into enrichment) ---
 prescan:
+  use_llm: false            # no LLM calls in prescan unless explicitly requested
   max_glossary_candidates: 200
-  require_glossary_approval: true   # translation waits for glossary approval unless skipped
+  require_glossary_approval: false  # opt-in human gate; default flow is unblocked
   approval_file: glossary.approved  # marker written by `pdferry prescan --approve`
-  skip_glossary_approval_flag: false
 
 # --- Extraction ---
 extraction:
@@ -125,7 +121,6 @@ extraction:
 
 # --- Output / reconstruction ---
 output:
-  format: pdf               # pdf | docx | markdown
   digit_policy: latin       # latin | persian  (Persian digit policy; default Latin preserved)
   font_family: Vazirmatn    # embedded Persian font; fallback chain configured in CSS
   font_path: null           # optional path to .ttf/.otf; null = use bundled font if present
@@ -144,7 +139,7 @@ validation:
   enabled: true
   max_retries: 2                 # auto-retries per chunk after failed validation (in addition to provider retries)
   escalate_provider: null        # optional name of a stronger llm provider profile for the last retry
-  llm_reviewer: true             # LLM reviewer runs on flagged chunks only
+  llm_reviewer: false            # opt-in LLM review; deterministic rules decide by default
   checks: [empty, truncated, length_ratio, placeholders, numbers_urls, structure, language, glossary_compliance, script_mixing]
   length_ratio_min: 0.3
   length_ratio_max: 3.0

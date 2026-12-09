@@ -23,7 +23,7 @@ from .base import (
 )
 from .deepseek import DeepSeekChatClient
 from .ollama import OllamaChatClient
-from .openai import OpenAIChatClient, OpenAICompatibleChatClient
+from .openai import GarlicChatClient, OpenAIChatClient, OpenAICompatibleChatClient
 
 PROVIDER_CLASSES: dict[str, type[ChatClient]] = {
     "ollama": OllamaChatClient,
@@ -38,6 +38,8 @@ PROVIDER_CLASSES: dict[str, type[ChatClient]] = {
     "vllm": OpenAICompatibleChatClient,
     "lmstudio": OpenAICompatibleChatClient,
     "openrouter": OpenAICompatibleChatClient,
+    "garlic": GarlicChatClient,
+    "garlic-llm": GarlicChatClient,
 }
 
 SUPPORTED_PROVIDERS = sorted({cls.name for cls in PROVIDER_CLASSES.values()})

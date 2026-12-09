@@ -27,6 +27,21 @@ def test_defaults_load() -> None:
         assert not profile.resolve_api_key() or True  # key may come from env only
 
 
+def test_minimal_defaults_avoid_optional_llm_calls() -> None:
+    """The default flow needs only the translation call; extras are opt-in."""
+    s = load_settings(environ={})
+    assert s.prescan.use_llm is False
+    assert s.prescan.require_glossary_approval is False
+    assert s.validation.llm_reviewer is False
+    assert s.llm.two_pass_refine is False
+    assert s.llm.cache_persist_every > 1  # batched cache writes
+
+
+def test_glossary_gate_can_be_opted_in() -> None:
+    s = load_settings(environ={"PDFERRY_PRESCAN__REQUIRE_GLOSSARY_APPROVAL": "true"})
+    assert s.prescan.require_glossary_approval is True
+
+
 def test_env_override_nested() -> None:
     s = load_settings(environ={"PDFERRY_LLM__PROVIDERS__OLLAMA__MODEL": "translategemma"})
     assert s.llm.providers["ollama"].model == "translategemma"
