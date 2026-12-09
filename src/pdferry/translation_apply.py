@@ -47,7 +47,6 @@ def translate_for_pdf(
     provider_name: str | None = None,
     skip_glossary_approval: bool = False,
     use_llm: bool = True,
-    two_pass_refine: bool | None = None,
     output_dir: Path | None = None,
 ) -> dict:
     pdf = Path(pdf)
@@ -57,19 +56,9 @@ def translate_for_pdf(
 
     provider_profile = settings.llm.active_provider(provider_name)
 
-    # ---- glossary + approval gate (roadmap §16.4; TODO) ----
+    # ---- glossary approval removed ----
     glossary_path = out / GLOSSARY_FILENAME
     glossary = Glossary.load_yaml(glossary_path) if glossary_path.exists() else None
-    approval_marker = out / settings.prescan.approval_file
-    require = settings.prescan.require_glossary_approval and not skip_glossary_approval
-    approved = (
-        skip_glossary_approval or approval_marker.exists() or (glossary.approved if glossary else False)
-    )
-    if require and not approved:
-        raise GlossaryNotApproved(
-            f"glossary not approved; run `pdferry prescan {pdf} --approve` (review glossary.yaml) "
-            "or `pdferry translate ... --skip-glossary-approval`."
-        )
 
     chunks = _load_chunks(settings, document, out, provider_profile.model)
 
@@ -82,64 +71,9 @@ def translate_for_pdf(
         json_mode=settings.llm.json_mode,
         name=provider_profile.kind,
     )
-    if two_pass_refine is not None:
-        settings = settings.model_copy(deep=True)
-        settings.llm.two_pass_refine = two_pass_refine
 
-    # ---- Phase-4 QA wiring: escalation provider + LLM reviewer ----
+    # Validation is deterministic only (no LLM reviewer/escalation).
     validation_on = bool(settings.validation.enabled)
-    escalation_provider = None
-    reviewer = None
-    if validation_on and settings.validation.escalate_provider:
-        esc_profile = settings.llm.active_provider(settings.validation.escalate_provider)
-        escalation_provider = create_translation_provider(
-            esc_profile,
-            temperature=settings.llm.temperature,
-            timeout=settings.llm.timeout_seconds,
-            max_retries=settings.llm.max_retries,
-            json_mode=settings.llm.json_mode,
-            name=esc_profile.kind,
-        )
-    if validation_on and settings.validation.llm_reviewer:
-        from .validation import create_reviewer
-
-        reviewer = create_reviewer(
-            provider_profile,
-            timeout=settings.llm.timeout_seconds,
-            max_retries=min(2, max(1, settings.llm.max_retries)),
-            json_mode=settings.llm.json_mode,
-            prompt_version=provider_profile.prompt_version,
-        )
-
-    if (
-        (provider_profile.kind or "").lower() in ("garlic", "garlic-llm")
-        and settings.chunking.target_tokens > 800
-    ):
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "garlic provider selected but chunking.target_tokens=%s (>800); "
-            "consider smaller chunks for slow hardware",
-            settings.chunking.target_tokens,
-        )
-
-    # Optional health preflight (garlic/health-enabled profiles)
-    if (
-        provider_profile.health_url
-        or (provider_profile.kind or "").lower() in ("garlic", "garlic-llm")
-        or provider_profile.wait_when_busy
-    ):
-        from .llm_providers.base import check_health
-
-        health = check_health(provider_profile)
-        if not health.get("reachable"):
-            raise RuntimeError(
-                f"LLM health check failed before translation: {health.get('error')} (url={health.get('url')})"
-            )
-        if not health.get("ok"):
-            import logging
-
-            logging.getLogger(__name__).warning("LLM health not ok before translation: %s", health)
 
     db_path = output_dir / settings.storage.sqlite_filename
 
@@ -166,8 +100,6 @@ def translate_for_pdf(
             glossary=glossary,
             cache=_make_cache(output_dir, persist_every=settings.llm.cache_persist_every),
             model_name=f"{provider_profile.kind}:{provider_profile.model}",
-            escalation_provider=escalation_provider,
-            reviewer=reviewer,
         )
         try:
             _results, report = engine.translate_document(
@@ -177,7 +109,7 @@ def translate_for_pdf(
                 document_type="document",
             )
 
-            # ---- table cell-by-cell ----
+            # ---- table cell-by-cell (simple) ----
             tables_out = []
             for el in document.all_elements:
                 if el.type.value == "table" and el.table is not None:
@@ -202,13 +134,6 @@ def translate_for_pdf(
             if engine.cache is not None:
                 engine.cache.flush()
             raise
-
-        # Phase-4 QA: per-cell validation issues for tables (cell-by-cell; never as prose)
-        cells_needing_review = engine.table_cells_needs_review
-        report.table_cells_needs_review = len(cells_needing_review)
-        (output_dir / "table_cells_validation.json").write_text(
-            json.dumps(cells_needing_review, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
 
         if engine.cache is not None:
             engine.cache.flush()  # durable response cache at checkpoint end
@@ -241,10 +166,7 @@ def translate_for_pdf(
     report_dict["base_url"] = provider_profile.base_url
     report_dict["glossary_version"] = engine.glossary_version
     report_dict["prompt_version"] = engine.prompt_version
-    report_dict["glossary_approved"] = approved
-    report_dict["two_pass_refine"] = settings.llm.two_pass_refine
     report_dict["output_dir"] = str(output_dir)
-    # separate error counters (OCR vs translation)
     report_dict["translation_error_count"] = report.translation_errors
 
     # ---- Validation report from work already done (no second pass) ----

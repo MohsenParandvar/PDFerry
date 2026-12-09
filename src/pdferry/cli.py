@@ -292,9 +292,6 @@ def translate(
     skip_glossary_approval: bool = typer.Option(
         False, "--skip-glossary-approval", help="explicitly bypass glossary approval gate."
     ),
-    two_pass_refine: bool | None = typer.Option(
-        None, "--two-pass-refine/--no-two-pass-refine", help="optional second LLM pass (default: config)."
-    ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
     """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
@@ -308,7 +305,6 @@ def translate(
             settings=cfg,
             provider_name=provider,
             skip_glossary_approval=skip_glossary_approval,
-            two_pass_refine=two_pass_refine,
         )
     except Exception as exc:
         s.error("translate failed", extra={"error": str(exc)})
@@ -644,10 +640,11 @@ def run_all(
     else:
         typer.echo(f"document_id: {results.get('document_id')}")
         typer.echo(f"output_path: {results.get('output_path')}")
-        typer.echo(f"chunks_total: {results.get('translate', {}).get('chunks_total')}")
-        typer.echo(f"needs_review: {results.get('translate', {}).get('needs_review')}")
-        typer.echo(f"failed: {results.get('translate', {}).get('failed')}")
-        val_needs_review = results.get("translate", {}).get("validation_chunks_needs_review")
+        translate = results.get("translate") or {}
+        typer.echo(f"chunks_total: {translate.get('chunks_total', 0)}")
+        typer.echo(f"needs_review: {translate.get('needs_review', 0)}")
+        typer.echo(f"failed: {translate.get('failed', 0)}")
+        val_needs_review = translate.get("validation_chunks_needs_review", 0)
         typer.echo(f"validation_chunks_needs_review: {val_needs_review}")
 
 

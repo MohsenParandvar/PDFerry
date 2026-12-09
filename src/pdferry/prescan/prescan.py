@@ -159,8 +159,8 @@ def run_prescan(
         llm_provider=(provider.kind if chat else None),
         llm_model=(provider.model if chat else None),
         notes=notes,
-        glossary_approval_required=settings.prescan.require_glossary_approval,
-        glossary_approved=bool(glossary.approved),
+        glossary_approval_required=False,  # gate removed
+        glossary_approved=False,
     )
 
     # ---- write outputs ----

@@ -113,7 +113,6 @@ class LLMConfig(BaseModel):
     concurrency: int = 4
     rate_limit_rps: float = 2.0
     json_mode: bool = True
-    two_pass_refine: bool = False  # optional second LLM pass; off by default
     cache_persist_every: int = 25  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
     providers: dict[str, ProviderProfile] = Field(default_factory=dict)
 
@@ -155,8 +154,7 @@ class ChunkingConfig(BaseModel):
 class PrescanConfig(BaseModel):
     use_llm: bool = False  # deterministic by default; opt in with --use-llm
     max_glossary_candidates: int = 200
-    require_glossary_approval: bool = False
-    approval_file: str = "glossary.approved"
+    # Glossary approval removed - no automatic approval gate
 
 
 class ExtractionConfig(BaseModel):
@@ -195,8 +193,8 @@ class ValidationConfig(BaseModel):
 
     enabled: bool = True
     max_retries: int = 0  # auto-retries per chunk after failed validation (disabled by default)
-    escalate_provider: str | None = None  # optional stronger provider profile for the last retry
-    llm_reviewer: bool = False  # LLM reviewer runs on flagged chunks only; opt-in only
+    # escalate_provider removed - no automatic model switching
+    llm_reviewer: bool = False  # LLM reviewer disabled; deterministic rules only
     checks: list[str] = Field(
         default_factory=lambda: [
             "empty",

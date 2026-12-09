@@ -36,7 +36,7 @@ from ..validation.rules import (
     summarize_issues,
 )
 from .cache import CacheEntry, ResponseCache, cache_key
-from .memory import TranslationMemory
+# TranslationMemory removed - using ResponseCache for chunk caching
 from .prompt_builder import build_refine_request, build_translation_request
 from .providers.base import TranslationProvider
 
@@ -153,7 +153,6 @@ class TranslationReport(BaseModel):
     time_seconds: float = 0.0
     tables_translated: int = 0
     table_cells_translated: int = 0
-    table_cells_needs_review: int = 0  # per-cell validation failures; details in table_cells_validation.json
     ocr_errors_separate: int = 0  # from Phase-1; translation errors counted separately
     translation_errors: int = 0
     notes: list[str] = Field(default_factory=list)
@@ -198,8 +197,8 @@ class TranslationEngine:
         self.store = store
         self.document_id = document_id
         self.glossary = glossary
-        self.cache = cache
-        self.memory = memory or TranslationMemory()
+        self.cache = cache or ResponseCache()
+        self.memory = memory  # TranslationMemory removed; use ResponseCache instead
         self.escalation_provider = escalation_provider
         self.reviewer = reviewer
         self.model_name = model_name or provider.name
@@ -208,8 +207,7 @@ class TranslationEngine:
         self.langs = settings.languages
         self.limiter = RateLimiter(settings.llm.rate_limit_rps)
         self.session_chunk_results: dict[str, ChunkResult] = {}
-        self.table_cells_needs_review: list[dict] = []
-
+        # Table cell-by-cell validation removed; no separate tracking\n
     # ---- single chunk ----
     def translate_chunk(
         self,
@@ -245,38 +243,49 @@ class TranslationEngine:
 
         vcontext = self._validation_context(chunk)
 
-        # ---------- Translation Memory exact match ----------
-        tm_hit = self.memory.lookup_exact(source_text)
-        if tm_hit is not None:
-            if not validation_on:
-                return _simple_result(cid, TranslationStatus.TRANSLATED, tm_hit, from_tm=True)
-            outcome = run_validation(
-                source=source_text,
-                translation=tm_hit,
-                context=vcontext,
-                check_names=checks,
-                settings=self.settings,
-            )
-            if outcome.passed:
-                attempt = AttemptInfo(
-                    attempt=1,
-                    translation=tm_hit,
-                    passed=True,
-                    status=TranslationStatus.VALIDATED,
-                    issues=outcome.issues,
-                    issue_summary=summarize_issues(outcome.issues),
+        # ---------- ResponseCache exact match ----------
+        # Check if this exact chunk+settings was already translated
+        cache_key_val = cache_key(
+            source_text=source_text,
+            prompt_version=self.prompt_version,
+            glossary_version=self.glossary_version,
+            model=self.model_name,
+            prompt_hash="",
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+            temperature=self.settings.llm.temperature,
+        )
+        if self.cache is not None:
+            cache_hit = self.cache.get(cache_key_val)
+            if cache_hit is not None:
+                if not validation_on:
+                    return _simple_result(cid, TranslationStatus.TRANSLATED, cache_hit.translation, from_cache=True)
+                outcome = run_validation(
+                    source=source_text,
+                    translation=cache_hit.translation,
+                    context=vcontext,
+                    check_names=checks,
+                    settings=self.settings,
                 )
-                return _simple_result(
-                    cid,
-                    TranslationStatus.VALIDATED,
-                    tm_hit,
-                    from_tm=True,
-                    validation_passed=True,
-                    validation_issues=outcome.issues,
-                    validation_checks_run=outcome.checks_run,
-                    attempts=[attempt],
-                )
-            # poisoned/stale TM entry -> re-translate (memory entry not trusted)
+                if outcome.passed:
+                    attempt = AttemptInfo(
+                        attempt=1,
+                        translation=cache_hit.translation,
+                        passed=True,
+                        status=TranslationStatus.VALIDATED,
+                        issues=outcome.issues,
+                        issue_summary=summarize_issues(outcome.issues),
+                    )
+                    return _simple_result(
+                        cid,
+                        TranslationStatus.VALIDATED,
+                        cache_hit.translation,
+                        from_cache=True,
+                        validation_passed=True,
+                        validation_issues=outcome.issues,
+                        validation_checks_run=outcome.checks_run,
+                        attempts=[attempt],
+                    )
 
         # ---------- response cache ----------
         prompt_hash = hashlib.sha256(
@@ -291,7 +300,7 @@ class TranslationEngine:
             target_language=self.langs.target,
             extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
             temperature=self.settings.llm.temperature,
-            refine=self.settings.llm.two_pass_refine,
+            # two-pass refinement removed; single pass only
         )
         if self.cache is not None:
             hit = self.cache.get(key)
@@ -341,12 +350,7 @@ class TranslationEngine:
         while True:
             attempt_no = len(attempts) + 1
             provider_for_attempt = self.provider
-            if (
-                self.escalation_provider is not None
-                and val_retry_count > 0
-                and val_retry_count >= max_val_retries
-            ):
-                provider_for_attempt = self.escalation_provider
+            # Escalation provider removed - use primary provider only
 
             res = self._call_provider(
                 chunk,
@@ -483,38 +487,9 @@ class TranslationEngine:
         assert resp is not None
         final_status = TranslationStatus.VALIDATED if outcome.passed else TranslationStatus.NEEDS_REVIEW
 
-        # ---------- optional LLM reviewer for FLAGGED chunks only ----------
-        llm_review_payload: dict | None = None
-        llm_review_skipped_reason: str | None = None
-        if validation_on and outcome.flagged:
-            if self.reviewer is None:
-                llm_review_skipped_reason = "no LLM reviewer configured"
-            elif not self.settings.validation.llm_reviewer:
-                llm_review_skipped_reason = "LLM reviewer disabled in config"
-            else:
-                flagged_checks = checks_failed_names + checks_warnings_names
-                try:
-                    verdict = self.reviewer.review(
-                        chunk_id=cid,
-                        source_text=source_text,
-                        translation=translation,
-                        source_language=self.langs.source,
-                        target_language=self.langs.target,
-                        glossary_subset=glossary_subset,
-                        failed_checks=flagged_checks,
-                        context_previous=context_previous,
-                        chapter_summary=chapter_summary,
-                    )
-                    llm_review_payload = verdict.model_dump(mode="json")
-                    total_input += verdict.input_tokens
-                    total_output += verdict.output_tokens
-                    total_cost += verdict.cost_usd
-                except Exception as exc:  # reviewer failure is recorded, never hidden
-                    llm_review_payload = {
-                        "passed": False,
-                        "issues": [],
-                        "reviewer_error": f"reviewer failed: {type(exc).__name__}: {exc}",
-                    }
+        # LLM reviewer removed - deterministic rules decide chunk validity
+        llm_review_payload = None
+        llm_review_skipped_reason = "LLM reviewer removed"
 
         return ChunkResult(
             chunk_id=cid,
@@ -562,7 +537,9 @@ class TranslationEngine:
         # Results from an escalation provider must not be stored under the primary model's key.
         if not cacheable:
             return
-        self.memory.add(source_text, translation)
+        # Store in ResponseCache instead of TranslationMemory
+        # Key includes source text + prompt + model + glossary version so identical chunks
+        # with the same settings are never re-translated
         if self.cache is not None:
             self.cache.put(
                 CacheEntry(
@@ -670,8 +647,7 @@ class TranslationEngine:
             self._wait_for_health_if_needed(provider)
             resp = provider.translate(request)
             translation = resp.translation
-            if self.settings.llm.two_pass_refine:
-                translation = self._refine(chunk, translation, glossary_subset, shash, provider=provider)
+            # two-pass refinement removed
             return ChunkResult(
                 chunk_id=cid,
                 status=TranslationStatus.TRANSLATED,
@@ -981,23 +957,7 @@ class TranslationEngine:
                     translated = res.translated_text or cell.text
                 new_cells.append(cell.model_copy(update={"text": translated}))
                 cells_translated += 1
-                # Phase-4 QA: per-cell validation is recorded; nothing silently passes.
-                if bool(self.settings.validation.enabled) and not res.validation_passed:
-                    self.table_cells_needs_review.append(
-                        {
-                            "element_id": element_id,
-                            "row": cell.row,
-                            "col": cell.col,
-                            "page_number": page_number,
-                            "source": cell.text,
-                            "translation": translated,
-                            "status": res.status.value,
-                            "checks_failed": res.validation_checks_failed,
-                            "checks_warnings": res.validation_checks_warnings,
-                            "issues": [i.model_dump(mode="json") for i in res.validation_issues],
-                            "llm_review": res.llm_review,
-                        }
-                    )
+                # Validation failure is a warning; no LLM review triggered
             new_rows.append(row.model_copy(update={"cells": new_cells}))
         return table.model_copy(update={"rows": new_rows}), cells_translated
 

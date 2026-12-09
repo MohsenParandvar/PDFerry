@@ -76,43 +76,16 @@ def run_prescan_for_pdf(
     )
     (out / PLACEHOLDERS_FILENAME).write_text(pmap.model_dump_json(indent=2), encoding="utf-8")
 
-    # ---- glossary approval gate ----
+    # ---- glossary approval removed ----
+    # Simply check if glossary exists; no approval gate
     glossary_path = out / GLOSSARY_FILENAME
-    approval_marker = out / settings.prescan.approval_file
-    glossary_approval_required = settings.prescan.require_glossary_approval and not skip_glossary_approval
-    gloss = Glossary.load_yaml(glossary_path)
-    glossary_preserved = any("preserved" in n.lower() for n in prescan_out.notes)
+    gloss = Glossary.load_yaml(glossary_path) if glossary_path.exists() else None
+    glossary_preserved = any("preserved" in n.lower() for n in prescan_out.notes) if gloss else False
+    approved = True  # approval gate removed; no blocking
+    glossary_approval_required = False  # gate always opt-out
+    note = "glossary approval removed"
 
-    if skip_glossary_approval:
-        approved = True  # explicitly skipped
-        note = "glossary approval explicitly skipped"
-    else:
-        marker_approved = approval_marker.exists() and (glossary_preserved or gloss.approved)
-        approved = approve or bool(gloss.approved) or marker_approved
-        note = (
-            "glossary approved"
-            if approved
-            else "glossary NOT approved; review glossary.yaml then re-run with --approve "
-            "(or --skip-glossary-approval)"
-        )
-
-    if approve or skip_glossary_approval:
-        # mark approved in glossary + write marker
-        gloss = gloss.model_copy(update={"approved": approved})
-        gloss.save_yaml(glossary_path)
-        if approve:
-            approval_marker.write_text("approved\n", encoding="utf-8")
-        elif skip_glossary_approval:
-            approval_marker.write_text("skipped\n", encoding="utf-8")
-    elif approved and not gloss.approved:
-        # marker approved a preserved glossary; reflect in yaml for consistency
-        gloss = gloss.model_copy(update={"approved": True})
-        gloss.save_yaml(glossary_path)
-
-    needs_prescan_update = (
-        approved != prescan_out.glossary_approved
-        or glossary_approval_required != prescan_out.glossary_approval_required
-    )
+    needs_prescan_update = False  # gate removed; no update needed
     if needs_prescan_update:
         pre = json.loads((out / PRESCAN_FILENAME).read_text(encoding="utf-8"))
         pre["glossary_approved"] = approved

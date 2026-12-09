@@ -111,8 +111,8 @@ def test_translation_memory_exact_match(tmp_path: Path) -> None:
         eng.translate_chunk(_chunk("c1", "identical source text"))
         calls_after_first = prov.calls
         res = eng.translate_chunk(_chunk("c2", "identical source text"))  # same source, different chunk
-    assert res.from_tm is True
-    assert prov.calls == calls_after_first  # no new LLM call
+    assert res.from_cache is True
+    assert prov.calls == calls_after_first  # no new LLM call (served from cache)
 
 
 def test_resume_no_redo_finished(tmp_path: Path) -> None:

@@ -19,8 +19,6 @@ dependencies = [
     "httpx>=0.27",
     "python-dotenv>=1.0",   # load repo-root .env for env overrides
     "tenacity>=8.2",
-    "rapidocr_onnxruntime>=1.3",   # OCR for scanned pages (CPU, bundled ONNX models); PaddleOCR optional extra
-    "weasyprint>=61.0",              # HTML+CSS->PDF RTL reconstruction (Phase 3 spike + Phase 5); needs system pango/cairo
 ]
 
 [project.optional-dependencies]

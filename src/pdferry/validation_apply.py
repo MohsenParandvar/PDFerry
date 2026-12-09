@@ -20,7 +20,7 @@ from .prescan.prescan import GLOSSARY_FILENAME, STYLE_FILENAME
 from .storage import SQLiteTranslationStore, StoredTranslation, TranslationStatus
 from .translation import TranslationEngine, TranslationProvider, create_translation_provider
 from .translation.engine import ChunkResult
-from .translation_apply import GlossaryNotApproved, _document_dir, _load_chunks, _load_or_extract
+from .translation_apply import _document_dir, _load_chunks, _load_or_extract
 from .validation.base import ValidationIssue
 from .validation.llm_reviewer import ChatReviewer, LLMReviewVerdict, create_reviewer
 from .validation.report import (
@@ -53,17 +53,8 @@ def _load_glossary(out: Path) -> Glossary | None:
 
 
 def _check_approval(settings: Settings, pdf: Path, out: Path, skip_glossary_approval: bool) -> None:
-    glossary = _load_glossary(out)
-    approval_marker = out / settings.prescan.approval_file
-    require = settings.prescan.require_glossary_approval and not skip_glossary_approval
-    approved = (
-        skip_glossary_approval or approval_marker.exists() or (glossary.approved if glossary else False)
-    )
-    if require and not approved:
-        raise GlossaryNotApproved(
-            f"glossary not approved; run `pdferry prescan {pdf} --approve` (review glossary.yaml) "
-            "or `pdferry retry ... --skip-glossary-approval`."
-        )
+    # Glossary approval removed - no approval gate
+    _ = glossary, out, skip_glossary_approval  # suppress unused variable
 
 
 def _context(chunk: Chunk, settings: Settings, glossary: Glossary | None) -> dict:
@@ -91,27 +82,9 @@ def _make_provider(settings: Settings, provider_name: str | None = None) -> tupl
     return provider, profile
 
 
-def _make_escalation_provider(settings: Settings) -> TranslationProvider | None:
-    name = settings.validation.escalate_provider
-    if not name:
-        return None
-    provider, _ = _make_provider(settings, name)
-    return provider
 
 
-def _make_reviewer(settings: Settings, provider_name: str | None = None) -> ChatReviewer | None:
-    if not settings.validation.llm_reviewer:
-        return None
-    profile = settings.llm.active_provider(provider_name)
-    return create_reviewer(
-        profile,
-        timeout=settings.llm.timeout_seconds,
-        max_retries=min(2, max(1, settings.llm.max_retries)),
-        json_mode=settings.llm.json_mode,
-        prompt_version=profile.prompt_version,
-    )
-
-
+# Reviewer removed - deterministic rules decide chunk validity
 def _chapter_summaries(out: Path) -> dict[str, str]:
     chapter_summaries: dict[str, str] = {}
     prescan_path = out / PRESCAN_FILENAME
