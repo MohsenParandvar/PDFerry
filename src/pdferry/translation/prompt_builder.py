@@ -14,7 +14,7 @@ PLACEHOLDER_RULES = (
 
 def _glossary_block(subset: dict[str, str], target_language: str) -> str:
     if not subset:
-        return "Glossary: (none for this chunk)."
+        return ""
     lines = [f"- {k} -> {v}" for k, v in sorted(subset.items())]
     return (
         "Glossary (USE these target translations consistently; only terms appearing in this chunk):\n"
@@ -60,9 +60,9 @@ def build_translation_request(
             document_type=document_type,
             style=(style_guide or style),
             glossary_block=_glossary_block(glossary_subset, target_language),
-        )
-        + "\n"
-        + PLACEHOLDER_RULES
+        ).strip()
+        # v2 templates already state the placeholder rules
+        + ("\n" + PLACEHOLDER_RULES if prompt_version == "v1" else "")
     )
     user = user_t.render(
         source_language=source_language,

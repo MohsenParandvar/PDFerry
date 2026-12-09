@@ -188,7 +188,9 @@ def _render_paragraph(
 ) -> str:
     body = _render_inline(text.strip(), ctx).replace("\n", "<br/>")
     cls = f' class="{css_class}"' if css_class else ""
-    dir_attr = ' dir="rtl"' if ctx.rtl else ' dir="ltr"'
+    # a Latin-only line (signature, company) in an RTL paragraph gets mirrored brackets
+    rtl = ctx.rtl and bool(re.search(r"[\u0590-\u08ff]", text))
+    dir_attr = ' dir="rtl"' if rtl else ' dir="ltr"'
     if ctx.report:
         ctx.report.paragraphs += 1
     return f"<p{cls}{dir_attr}{extra_attrs}>{body}</p>"
@@ -993,7 +995,7 @@ def reconstruct_document(
     doc_title = title
     if not doc_title and document and document.metadata.title:
         doc_title = document.metadata.title
-    doc_title = doc_title or document_dir.name
+    doc_title = doc_title or (Path(document.source_path).stem if document else document_dir.name)
 
     report = BuildReport(
         document_id=document.document_id if document else document_dir.name,

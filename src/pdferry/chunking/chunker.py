@@ -37,6 +37,11 @@ SKIP_TYPES = {
 }
 
 
+def _continues(prev: str, text: str) -> bool:
+    """True if `text` finishes a sentence cut by a page or block break."""
+    return bool(text) and text[0].islower() and not re.search(r"""[.!?؟:…"”)\]]$""", prev.rstrip())
+
+
 def _split_sentences(text: str) -> list[str]:
     parts = _SENTENCE_RE.split(text.strip())
     return [p for p in parts if p.strip()]
@@ -133,7 +138,7 @@ def chunk_document(
             prev_chunk_id
         if not buf_ids:
             return
-        text = "\n".join(t for t in buf_text if t.strip())
+        text = "\n\n".join(t for t in buf_text if t.strip())
         page_start = min(buf_pages) if buf_pages else 1
         page_end = max(buf_pages) if buf_pages else page_start
         kind = buf_kind
@@ -327,14 +332,21 @@ def chunk_document(
             i += 1
             continue
 
-        if buf_tokens + el_tokens > max_tokens and buf_ids:
+        joins = bool(buf_text) and _continues(buf_text[-1], text)
+        if buf_tokens + el_tokens > max_tokens and buf_ids and not joins:
             flush()
+            joins = False
 
-        buf_text.append(text)
+        if joins:
+            buf_text[-1] += " " + text
+        else:
+            buf_text.append(text)
         buf_ids.append(el.id)
         buf_pages.append(el.page_number)
         buf_tokens += el_tokens
-        if buf_tokens >= target_tokens:
+        nxt = elements[i + 1] if i + 1 < n else None
+        cut = nxt is not None and nxt.type == ElementType.PARAGRAPH and _continues(text, nxt.text.strip())
+        if buf_tokens >= target_tokens and not cut:
             flush()
         i += 1
 

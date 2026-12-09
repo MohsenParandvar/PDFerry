@@ -45,6 +45,22 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip().lower())
 
 
+# "xxiv Foreword" / "Preface 12": folio + running title in one block.
+_FOLIO = r"(?:\d{1,4}|[ivxlc]{1,7})"
+_RUNNING_HEAD_RE = re.compile(rf"^(?:{_FOLIO}\s+\D.{{0,60}}|\D.{{0,60}}\s+{_FOLIO})$")
+
+
+def _is_running_head(el: Element, page_height: float, body_size: float) -> bool:
+    """Small-print folio+title in the top margin, even if seen on only a few pages."""
+    if el.bbox is None or el.font_size is None or page_height <= 0:
+        return False
+    return (
+        (el.bbox.y0 + el.bbox.y1) / 2 <= page_height * 0.12
+        and el.font_size <= body_size * 0.85
+        and bool(_RUNNING_HEAD_RE.match(" ".join(el.text.split())))
+    )
+
+
 def _in_top_or_bottom_margin(el: Element, page_height: float, margin_ratio: float = 0.12) -> bool:
     if el.bbox is None or page_height <= 0:
         return False
@@ -78,9 +94,15 @@ def remove_repeated_headers_footers(
     threshold = max(2, round(repetition_ratio * total_pages))
     repeated = {k for k, v in counts.items() if v >= threshold}
 
+    sizes = sorted(el.font_size for el in elements if el.font_size and el.text.strip())
+    body_size = sizes[len(sizes) // 2] if sizes else 0.0
+
     kept: list[Element] = []
     removed = 0
     for el in elements:
+        if _is_running_head(el, page_heights.get(el.page_number, 0.0), body_size):
+            removed += 1
+            continue
         in_margin = _in_top_or_bottom_margin(el, page_heights.get(el.page_number, 0.0))
         if is_page_number(el.text) and in_margin:
             removed += 1

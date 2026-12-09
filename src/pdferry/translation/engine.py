@@ -750,7 +750,8 @@ class TranslationEngine:
             return None
 
         def _chapter_summary(chunk: Chunk) -> str | None:
-            if chapter_summary_for is None:
+            # headings/short chunks: any extra context outweighs the text itself
+            if chapter_summary_for is None or chunk.kind == "heading" or len(chunk.source_text) < 200:
                 return None
             try:
                 return chapter_summary_for(chunk.chapter)

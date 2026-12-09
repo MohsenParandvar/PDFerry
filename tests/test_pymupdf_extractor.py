@@ -76,7 +76,7 @@ def test_looks_formula_rejects_prose_with_equals() -> None:
     assert _looks_formula("E = mc^2") is True
 
 
-def test_block_lines_joined_with_newline_not_glued(tmp_path: Path) -> None:
+def test_block_lines_joined_with_space_not_glued(tmp_path: Path) -> None:
     # lines inside a text block must not be glued together
     import pymupdf
 
@@ -101,6 +101,5 @@ def test_block_lines_joined_with_newline_not_glued(tmp_path: Path) -> None:
     result = ex.extract(pdf, document_id="d", output_dir=out)
     texts = [e.text for e in result.all_elements if e.text.strip()]
     joined = "\n".join(texts)
-    assert "endof" not in joined.lower().replace(" ", "").replace("\n", "") or "end of" in joined.lower()
-    # must not glue "line" and "start"
-    assert "linestart" not in joined.lower().replace(" ", "")
+    # soft wraps become one space: neither glued nor kept as hard breaks
+    assert "first line start of second" in joined

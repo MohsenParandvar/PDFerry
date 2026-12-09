@@ -35,6 +35,7 @@ from .cleanup import (
 from .ocr import default_ocr_engine
 
 _LIST_RE = re.compile(r"^\s*([-*•·‣◦]|\d+[.)]|[a-zA-Z][.)])\s+")
+_SOFT_WRAP_RE = re.compile(r"[ \t]*\n(?!\s*(?:[-*•·‣◦]|\d+[.)])\s)\s*")
 _MONO_HINTS = ("mono", "courier", "consolas", "menlo", "sourcecodepro", "dejavusansmono")
 _FORMULA_CHARS = set("=≤≥≠≈∫∑∏√∞πθαβγδλμσΔΩ±×÷^_{}\\")  # noqa: RUF001
 _CODE_HINTS = ("{", "}", "();", "=>", "::", "def ", "class ", "import ", "function ")
@@ -282,8 +283,11 @@ class PyMuPDFExtractor(Extractor):
             text = text.replace("\u00a0", " ").strip()
             if not text:
                 continue
-            font_name = spans[0].get("font")
-            font_size = float(spans[0].get("size", body_size))
+            # dominant span, not the first one: a small bullet glyph must not make
+            # a body paragraph look like a footnote.
+            main_span = max(spans, key=lambda s: len(s.get("text", "").strip()))
+            font_name = main_span.get("font")
+            font_size = float(main_span.get("size", body_size))
             bold = any("bold" in (s.get("font", "").lower()) for s in spans)
 
             etype = ElementType.PARAGRAPH
@@ -304,6 +308,9 @@ class PyMuPDFExtractor(Extractor):
                 etype = ElementType.CAPTION
 
             cleaned = fix_hyphenation(text) if self.config.fix_hyphenation else text
+            # Visual line wraps are not content: join them (keep list item breaks).
+            if etype not in (ElementType.CODE, ElementType.FORMULA):
+                cleaned = _SOFT_WRAP_RE.sub(" ", cleaned)
             raw.append(
                 (
                     bbox_t,

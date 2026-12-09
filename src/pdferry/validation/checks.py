@@ -252,6 +252,18 @@ class LengthRatioCheck(Validator):
         src_len = len(source.strip())
         out_len = len(translation.strip())
         if src_len < min_source_chars:
+            # a heading that comes back as a paragraph is a hallucination
+            if out_len > max(80, src_len * max_ratio * 2):
+                return ValidationResult(
+                    passed=False,
+                    issues=[
+                        ValidationIssue(
+                            check=self.name,
+                            message="translation far too long for a short source",
+                            detail={"source_chars": src_len, "translation_chars": out_len},
+                        )
+                    ],
+                )
             return ValidationResult(passed=True)
         if out_len == 0:
             return ValidationResult(passed=True)  # `empty` check reports this; avoid noise

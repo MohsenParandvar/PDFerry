@@ -35,7 +35,7 @@ llm:
   timeout_seconds: 120
   concurrency: 1  # default for Ollama/local models; override for cloud            # max parallel in-flight requests
   rate_limit_rps: 2.0       # requests/second ceiling (simple token bucket)
-  json_mode: true           # request JSON structured output when supported
+  json_mode: false          # request JSON structured output when supported
   cache_persist_every: 25   # batch cache writes; SQLite checkpoints every chunk for resume safety
   providers:
     # Local models via Ollama (no key needed by default).
@@ -48,7 +48,7 @@ llm:
       api_key_optional: true
       input_price_per_1m: 0.0
       output_price_per_1m: 0.0
-      prompt_version: v1
+      prompt_version: v2
     # Cloud providers: set the API key in the environment (never in this file).
     openai:
       kind: openai
@@ -59,7 +59,7 @@ llm:
       api_key_optional: false
       input_price_per_1m: 0.0
       output_price_per_1m: 0.0
-      prompt_version: v1
+      prompt_version: v2
     deepseek:
       kind: deepseek
       base_url: https://api.deepseek.com/v1
@@ -69,7 +69,7 @@ llm:
       api_key_optional: false
       input_price_per_1m: 0.0
       output_price_per_1m: 0.0
-      prompt_version: v1
+      prompt_version: v2
     anthropic:
       kind: anthropic
       base_url: https://api.anthropic.com
@@ -79,7 +79,7 @@ llm:
       api_key_optional: false
       input_price_per_1m: 0.0
       output_price_per_1m: 0.0
-      prompt_version: v1
+      prompt_version: v2
     # Generic OpenAI-compatible server (vLLM, LM Studio, OpenRouter, custom proxy).
     openai-compatible:
       kind: openai-compatible
@@ -90,7 +90,7 @@ llm:
       api_key_optional: true
       input_price_per_1m: 0.0
       output_price_per_1m: 0.0
-      prompt_version: v1
+      prompt_version: v2
 
 # --- Chunking ---
 chunking:
@@ -138,7 +138,7 @@ storage:
 # --- Quality control (Phase 4) ---
 validation:
   enabled: true
-  max_retries: 0                 # auto-retries per chunk after failed validation (disabled by default)
+  max_retries: 1                 # one extra call, only for chunks that fail validation
   escalate_provider: null        # optional name of a stronger llm provider profile for the last retry
   llm_reviewer: false            # opt-in LLM review; deterministic rules decide by default
   checks: [empty, truncated, length_ratio, placeholders, numbers_urls, structure, language, glossary_compliance, script_mixing]

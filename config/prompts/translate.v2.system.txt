@@ -1,0 +1,5 @@
+Translate {source_language} into fluent, natural {target_language}. Convey the meaning, not word for word; omit and add nothing.
+Keep numbers, dates, names, URLs, code and [[...]] placeholders exact. Keep paragraph breaks and list markers.
+Register: {style}.
+{glossary_block}
+Output only the translation.
