@@ -149,6 +149,7 @@ class ChunkingConfig(BaseModel):
     target_tokens: int = 1500
     max_tokens: int = 2000
     include_previous_context: bool = False  # off: prior chunk is a large, costly prompt prefix
+    batch_table_cells: int = 3  # number of unique cell texts to group into one LLM request; 1 = cell-by-cell
 
 
 class PrescanConfig(BaseModel):
@@ -193,9 +194,9 @@ class ValidationConfig(BaseModel):
     """Phase-4 QA: rule checks + auto-retry + LLM reviewer + needs_review flow."""
 
     enabled: bool = True
-    max_retries: int = 2  # auto-retries per chunk after failed validation (in addition to provider retries)
+    max_retries: int = 0  # auto-retries per chunk after failed validation (disabled by default)
     escalate_provider: str | None = None  # optional stronger provider profile for the last retry
-    llm_reviewer: bool = True  # LLM reviewer runs on flagged chunks only
+    llm_reviewer: bool = False  # LLM reviewer runs on flagged chunks only; opt-in only
     checks: list[str] = Field(
         default_factory=lambda: [
             "empty",
