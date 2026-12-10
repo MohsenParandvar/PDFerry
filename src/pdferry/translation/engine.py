@@ -699,6 +699,7 @@ class TranslationEngine:
         style_guide: str | None = None,  # type: ignore[no-untyped-def]
         document_type: str = "document",
         output_dir: Path | None = None,
+        on_progress=None,  # (done, total, skipped, result | None) after each chunk
     ) -> tuple[list[StoredTranslation], TranslationReport]:
         t0 = time.monotonic()
         report = TranslationReport(document_id=self.document_id, chunks_total=len(chunks))
@@ -760,6 +761,11 @@ class TranslationEngine:
 
         concurrency = self._effective_concurrency()
 
+        def _progress(res: ChunkResult | None = None) -> None:
+            if on_progress is not None:
+                skipped = report.chunks_resumed_skipped
+                on_progress(skipped + len(completed), len(chunks), skipped, res)
+
         def _work(chunk: Chunk) -> tuple[Chunk, ChunkResult]:
             res = self.translate_chunk(
                 chunk,
@@ -772,12 +778,14 @@ class TranslationEngine:
             return chunk, res
 
         completed: list[tuple[Chunk, ChunkResult]] = []
+        _progress()
         if concurrency <= 1 or len(todo) <= 1:
             for chunk in todo:
                 _c, _r = _work(chunk)
                 completed.append((_c, _r))
                 session_results[_c.chunk_id] = _r
                 self._checkpoint(_c, _r, results, report, shash=source_hashes[_c.chunk_id])
+                _progress(_r)
         else:
             with ThreadPoolExecutor(max_workers=concurrency) as ex:
                 futures = {ex.submit(_work, c): c for c in todo}
@@ -786,6 +794,7 @@ class TranslationEngine:
                     completed.append((chunk, res))
                     session_results[chunk.chunk_id] = res
                     self._checkpoint(chunk, res, results, report, shash=source_hashes[chunk.chunk_id])
+                    _progress(res)
 
         # keep stable ordering for returned results
         results.sort(key=lambda t: order.get(t.chunk_id, 0))

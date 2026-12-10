@@ -48,6 +48,7 @@ def translate_for_pdf(
     skip_glossary_approval: bool = False,
     use_llm: bool = True,
     output_dir: Path | None = None,
+    on_progress=None,
 ) -> dict:
     pdf = Path(pdf)
     doc_id, out = _document_dir(settings, pdf)
@@ -112,6 +113,7 @@ def translate_for_pdf(
                 chapter_summary_for=lambda title: chapter_summaries.get(title or ""),
                 style_guide=style_guide_md,
                 document_type="document",
+                on_progress=on_progress,
             )
 
             # ---- table cell-by-cell (simple) ----

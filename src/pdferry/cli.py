@@ -7,12 +7,14 @@ Phase 0 scaffolds; Phase 1 implements `analyze` + `extract`. Later phases implem
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import typer
 
 from .config import Settings, load_settings
 from .logging_setup import setup_logging
+from .progress import Progress, fmt_time
 from .storage.ids import document_id_for
 from .storage.ids import sha256_file as _sha256
 
@@ -46,6 +48,35 @@ def _settings_with_llm_overrides(
         if base_url:
             cfg.llm.base_url = base_url
     return cfg
+
+
+def _on_chunk(progress: Progress):
+    """Translation progress callback; reports the first failure as it happens."""
+
+    def callback(done: int, total: int, skipped: int, result) -> None:  # type: ignore[no-untyped-def]
+        if result is not None and result.error and not progress.warned:
+            progress.warned = True
+            progress.note(f"a chunk failed: {result.error}")
+        progress.update(done, total, skipped=skipped)
+
+    return callback
+
+
+def _summary(report: dict, seconds: float, output: str, log: str) -> None:
+    failed, review = report.get("failed", 0), report.get("needs_review", 0)
+    head = "Finished with errors" if failed else "Done"
+    typer.echo(f"\n{head} in {fmt_time(seconds)}")
+    typer.echo(f"  output : {output}")
+    chunks = f"  chunks : {report.get('chunks_total', 0)}"
+    if report.get("chunks_resumed_skipped"):
+        chunks += f" ({report['chunks_resumed_skipped']} already done)"
+    typer.echo(chunks)
+    typer.echo(f"  tokens : {report.get('input_tokens', 0):,} in, {report.get('output_tokens', 0):,} out")
+    if review:
+        typer.echo(f"  review : {review} chunk(s) failed quality checks (see validation_report.json)")
+    if failed:
+        typer.echo(f"  failed : {failed} chunk(s) NOT translated; run the same command again to retry")
+        typer.echo(f"  log    : {log}")
 
 
 def _not_implemented(command: str, phase: int) -> None:
@@ -292,49 +323,34 @@ def translate(
         False, "--skip-glossary-approval", hidden=True, help="explicitly bypass glossary approval gate."
     ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="show log messages."),
 ) -> None:
     """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
     from .translation_apply import translate_for_pdf
 
     cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
-    s = setup_logging(cfg)
+    s = setup_logging(cfg, verbose=verbose)
+    progress = Progress(steps=1)
+    started = time.monotonic()
     try:
+        progress.start("Translating")
         report = translate_for_pdf(
             pdf=Path(pdf),
             settings=cfg,
             provider_name=provider,
             skip_glossary_approval=skip_glossary_approval,
+            on_progress=_on_chunk(progress),
         )
+        progress.finish()
     except Exception as exc:
+        progress.finish()
         s.error("translate failed", extra={"error": str(exc)})
         raise typer.Exit(code=2) from exc
     if json_output:
         typer.echo(json.dumps(report, ensure_ascii=False))
     else:
-        for k in (
-            "document_id",
-            "provider",
-            "model",
-            "prompt_version",
-            "glossary_version",
-            "chunks_total",
-            "chunks_translated",
-            "chunks_resumed_skipped",
-            "chunks_from_tm",
-            "chunks_from_cache",
-            "needs_review",
-            "failed",
-            "retries",
-            "input_tokens",
-            "output_tokens",
-            "cost_usd",
-            "time_seconds",
-            "tables_translated",
-            "table_cells_translated",
-            "translation_error_count",
-        ):
-            typer.echo(f"{k}: {report.get(k)}")
-        typer.echo(f"report: {report['output_dir']}/translation_report.json")
+        log = str(cfg.app.logs_path(f"{cfg.app.name}.jsonl"))
+        _summary(report, time.monotonic() - started, report["output_dir"], log)
 
 
 @app.command()
@@ -559,16 +575,20 @@ def run_all(
     format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx | layout-pdf."),
     output: str = typer.Option(None, "--output", help="output path."),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="show log messages."),
 ) -> None:
     """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5+7 optional layout-pdf)"""
     cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
-    s = setup_logging(cfg)
+    s = setup_logging(cfg, verbose=verbose)
+    progress = Progress(steps=3)
+    started = time.monotonic()
     pdf_path = Path(pdf)
     results: dict = {}
 
     try:
         from .prescan_apply import run_prescan_for_pdf
 
+        progress.start("Reading PDF")
         results["prescan"] = run_prescan_for_pdf(
             pdf=pdf_path,
             settings=cfg,
@@ -581,13 +601,16 @@ def run_all(
 
         from .translation_apply import translate_for_pdf
 
+        progress.start("Translating")
         results["translate"] = translate_for_pdf(
             pdf=pdf_path,
             settings=cfg,
             provider_name=provider,
             skip_glossary_approval=skip_glossary_approval,
+            on_progress=_on_chunk(progress),
         )
 
+        progress.start("Building")
         # Reuse the id/output dir computed by prescan; do not re-hash the PDF.
         doc_id = str(results["prescan"]["document_id"])
         out = Path(results["prescan"]["output_dir"])
@@ -628,23 +651,20 @@ def run_all(
                 settings=cfg,
                 output_dir=out,
             )
+        progress.finish()
         results["document_id"] = doc_id
         results["output_path"] = results["build"].get("output_path", str(output_path))
     except Exception as exc:
+        progress.finish()
         s.error("run-all failed", extra={"error": str(exc)})
         raise typer.Exit(code=2) from exc
 
     if json_output:
         typer.echo(json.dumps(results, ensure_ascii=False, default=str))
     else:
-        typer.echo(f"document_id: {results.get('document_id')}")
-        typer.echo(f"output_path: {results.get('output_path')}")
-        translate = results.get("translate") or {}
-        typer.echo(f"chunks_total: {translate.get('chunks_total', 0)}")
-        typer.echo(f"needs_review: {translate.get('needs_review', 0)}")
-        typer.echo(f"failed: {translate.get('failed', 0)}")
-        val_needs_review = translate.get("validation_chunks_needs_review", 0)
-        typer.echo(f"validation_chunks_needs_review: {val_needs_review}")
+        log = str(cfg.app.logs_path(f"{cfg.app.name}.jsonl"))
+        report = results.get("translate") or {}
+        _summary(report, time.monotonic() - started, str(results.get("output_path")), log)
 
 
 @app.command()
