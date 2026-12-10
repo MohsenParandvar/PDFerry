@@ -34,48 +34,26 @@ uv sync --extra ocr             # PaddleOCR (CPU-heavy)
 uv sync --extra reconstruction  # WeasyPrint
 ```
 
+## Quick start
+
+```bash
+cp .env.example .env              # pick provider + model (+ key)
+uv run pdferry run-all book.pdf   # translated PDF ends up in data/<doc>/
+```
+
 ## Configuration
 
-- Defaults: `config/default.yaml`
-- Secrets come **only** from environment variables; see `.env.example`
-- Nothing (secret, path, model, endpoint) is hard-coded; env prefix `PDFERRY_`
+There is one place to configure: `.env`.
 
-```bash
-cp .env.example .env   # fill in your keys; never commit .env
-```
+| Variable | Meaning |
+|---|---|
+| `PDFERRY_PROVIDER` | `ollama` (default), `openai`, `anthropic`, `deepseek`, `openai-compatible` |
+| `PDFERRY_MODEL` | model id; each provider has a default |
+| `PDFERRY_API_KEY` | key for that provider (not needed for local Ollama) |
+| `PDFERRY_BASE_URL` | only for a non-default server address |
 
-### Providers and models
-
-`llm.provider` selects a provider kind/profile and `llm.model` sets the model id. The
-default is a local Ollama profile, but no provider or model is forced in code.
-
-| Provider | Set | API key env | Default base URL |
-|---|---|---|---|
-| Ollama (local) | `provider=ollama` | optional `OLLAMA_API_KEY` | `http://127.0.0.1:11434` |
-| Anthropic Claude | `provider=anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com` |
-| DeepSeek | `provider=deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1` |
-| OpenAI | `provider=openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1` |
-| OpenAI-compatible | `provider=openai-compatible` | optional | configurable |
-
-Minimal switching:
-
-```bash
-# Ollama: just pick the model you pulled
-PDFERRY_LLM__PROVIDER=ollama PDFERRY_LLM__MODEL=translategemma:4b pdferry translate doc.pdf
-
-# DeepSeek
-PDFERRY_LLM__PROVIDER=deepseek PDFERRY_LLM__MODEL=deepseek-chat \
-  DEEPSEEK_API_KEY=sk-... pdferry translate doc.pdf
-
-# Anthropic
-PDFERRY_LLM__PROVIDER=anthropic PDFERRY_LLM__MODEL=claude-sonnet-4-5 \
-  ANTHROPIC_API_KEY=sk-ant-... pdferry translate doc.pdf
-```
-
-The same can be set in `config/default.yaml` (`llm.provider`, `llm.model`) or as CLI
-flags: `--provider`, `--model`, `--base-url`. API keys are **only** read from
-environment variables. Profiles in `config/default.yaml` can be edited or added; the
-application never hard-codes a model name.
+Everything else has a built-in default in `src/pdferry/config.py`. To change one, use
+`PDFERRY_<SECTION>__<KEY>`, for example `PDFERRY_OUTPUT__TOC=false`.
 
 ## CLI
 
@@ -154,14 +132,10 @@ uv run python scripts/probe_garlic.py --base-url http://192.168.1.8:8080/v1 --mo
 uv run pdferry llm-check --provider garlic --model Qwen3.5-9B --base-url http://192.168.1.8:8080/v1
 ```
 
-Example `.env` (example only, not defaults):
-
 ```env
-PDFERRY_LLM__PROVIDER=garlic
-PDFERRY_LLM__PROVIDERS__GARLIC__KIND=garlic
-PDFERRY_LLM__PROVIDERS__GARLIC__BASE_URL=http://192.168.1.8:8080/v1
-PDFERRY_LLM__PROVIDERS__GARLIC__MODEL=Qwen3.5-9B
-PDFERRY_LLM__PROVIDERS__GARLIC__EXTRA_BODY={"chat_template_kwargs":{"enable_thinking":false}}
+PDFERRY_PROVIDER=openai-compatible
+PDFERRY_MODEL=Qwen3.5-9B
+PDFERRY_BASE_URL=http://192.168.1.8:8080/v1
 ```
 
 Generic profile options: `stream`, `json_mode`, `extra_body`, `health_url`, `wait_when_busy`, `health_poll_seconds`, `health_max_wait_seconds`.

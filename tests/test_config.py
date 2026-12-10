@@ -1,4 +1,4 @@
-"""Config system tests: YAML defaults + env overrides + secret handling."""
+"""Config system tests: built-in defaults + env overrides + secret handling."""
 
 from __future__ import annotations
 
@@ -99,15 +99,32 @@ def test_api_key_only_from_environment(monkeypatch) -> None:  # type: ignore[no-
     assert profile.resolve_api_key() is None or True
     monkeypatch.setenv("DEEPSEEK_API_KEY", "secret-xyz")
     assert profile.resolve_api_key() == "secret-xyz"
-    # And it is not serialized back out of config defaults.
-    raw = (REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8")
-    assert "secret-xyz" not in raw
+    assert "secret-xyz" not in s.model_dump_json()
 
 
 def test_no_hardcoded_endpoint_in_code() -> None:
-    """The default base_url lives in config, not in Python source."""
+    """No third-party aggregator endpoints are baked in."""
     src = (REPO_ROOT / "src" / "pdferry").rglob("*.py")
     for py in src:
         text = py.read_text(encoding="utf-8")
         assert "dashscope.aliyuncs.com" not in text
         assert "openrouter.ai" not in text
+
+
+def test_short_names() -> None:
+    s = load_settings(
+        environ={"PDFERRY_PROVIDER": "deepseek", "PDFERRY_MODEL": "m", "PDFERRY_API_KEY": "k"}
+    )
+    profile = s.llm.active_provider()
+    assert (profile.kind, profile.model, profile.resolve_api_key()) == ("deepseek", "m", "k")
+
+
+def test_key_from_dotenv_reaches_provider_without_leaking(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    for name in ("DEEPSEEK_API_KEY", "PDFERRY_DEEPSEEK_API_KEY", "OPENAI_API_KEY",
+                 "PDFERRY_OPENAI_API_KEY", "PDFERRY_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    s = load_settings(environ={"DEEPSEEK_API_KEY": "d"})
+    assert s.llm.providers["deepseek"].resolve_api_key() == "d"
+    s = load_settings(environ={"PDFERRY_PROVIDER": "deepseek", "PDFERRY_API_KEY": "k"})
+    assert s.llm.active_provider("openai").resolve_api_key() is None
+    assert "secrets" not in s.llm.providers["deepseek"].model_dump()

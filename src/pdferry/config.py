@@ -1,12 +1,12 @@
-"""Configuration system: config/default.yaml + environment variable overrides.
+"""Configuration: defaults live in this file; users set a few values in `.env`.
 
-Rules:
-- No hard-coded secrets, paths, models, or endpoints in code. Everything comes from
-  the YAML config file (repo-root `config/default.yaml`) or environment variables.
-- Secrets are read ONLY from environment variables, never from the YAML file.
-- Env prefix: ``PDFERRY_``. Nested keys use ``__`` as delimiter, e.g.
-  ``PDFERRY_LLM__PROVIDERS__OLLAMA__MODEL=translategemma:4b``. Values that look
-  like JSON are parsed as JSON; ``null``/``true``/``false``/numbers are coerced.
+    PDFERRY_PROVIDER   ollama (default) | openai | anthropic | deepseek | openai-compatible
+    PDFERRY_MODEL      model id (default depends on the provider)
+    PDFERRY_API_KEY    key for the chosen provider (not needed for local Ollama)
+    PDFERRY_BASE_URL   only for a non-default server address
+
+Any other setting can be overridden as PDFERRY_<SECTION>__<KEY>=value, e.g.
+PDFERRY_OUTPUT__TOC=false. Real environment variables win over `.env`.
 """
 
 from __future__ import annotations
@@ -16,31 +16,56 @@ import os
 from pathlib import Path
 from typing import Any
 
-import yaml
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
 
 ENV_PREFIX = "PDFERRY_"
 ENV_NESTED_DELIMITER = "__"
 
-# Name of the YAML file inside config/.
-DEFAULT_CONFIG_FILENAME = "default.yaml"
-
 REPO_ROOT = Path(__file__).resolve().parents[2]  # src/pdferry/config.py -> repo root
-DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / DEFAULT_CONFIG_FILENAME
+
+# Short names for the settings people actually change.
+SHORT_NAMES = {
+    "PDFERRY_PROVIDER": ("llm", "provider"),
+    "PDFERRY_MODEL": ("llm", "model"),
+    "PDFERRY_BASE_URL": ("llm", "base_url"),
+}
+GENERIC_API_KEY = "PDFERRY_API_KEY"
 
 
-def _default_config_path() -> Path:
-    """Locate config/default.yaml robustly (repo checkout or installed package)."""
-    if DEFAULT_CONFIG_PATH.exists():
-        return DEFAULT_CONFIG_PATH
-    cwd_candidate = Path.cwd() / "config" / DEFAULT_CONFIG_FILENAME
-    if cwd_candidate.exists():
-        return cwd_candidate
-    packaged = Path(__file__).resolve().parent / DEFAULT_CONFIG_FILENAME
-    if packaged.exists():
-        return packaged
-    return DEFAULT_CONFIG_PATH
+def _profile(kind: str, base_url: str, model: str, key_env: str, *fallback: str, optional: bool = False) -> dict:
+    return {
+        "kind": kind,
+        "base_url": base_url,
+        "model": model,
+        "api_key_env": key_env,
+        "api_key_fallback_env": list(fallback),
+        "api_key_optional": optional,
+    }
+
+
+DEFAULT_PROVIDERS: dict[str, dict] = {
+    "ollama": _profile(
+        "ollama", "http://127.0.0.1:11434", "translategemma:4b",
+        "PDFERRY_OLLAMA_API_KEY", "OLLAMA_API_KEY", optional=True,
+    ),
+    "openai": _profile(
+        "openai", "https://api.openai.com/v1", "gpt-4o-mini",
+        "OPENAI_API_KEY", "PDFERRY_OPENAI_API_KEY",
+    ),
+    "deepseek": _profile(
+        "deepseek", "https://api.deepseek.com/v1", "deepseek-chat",
+        "DEEPSEEK_API_KEY", "PDFERRY_DEEPSEEK_API_KEY",
+    ),
+    "anthropic": _profile(
+        "anthropic", "https://api.anthropic.com", "claude-sonnet-4-5",
+        "ANTHROPIC_API_KEY", "PDFERRY_ANTHROPIC_API_KEY",
+    ),
+    "openai-compatible": _profile(
+        "openai-compatible", "http://127.0.0.1:8000/v1", "local-model",
+        "PDFERRY_COMPATIBLE_API_KEY", "OPENAI_API_KEY", optional=True,
+    ),
+}
 
 
 class AppConfig(BaseModel):
@@ -67,8 +92,6 @@ class ProviderProfile(BaseModel):
     """One named LLM provider profile. Secrets are NOT stored here."""
 
     kind: str = "openai-compatible"
-    # base_url / model have NO hard-coded value in code; they come from
-    # config/default.yaml or environment (rule: no hard-coded models/endpoints).
     base_url: str
     model: str
     api_key_env: str | None = None
@@ -76,7 +99,7 @@ class ProviderProfile(BaseModel):
     api_key_optional: bool = True
     input_price_per_1m: float = 0.0
     output_price_per_1m: float = 0.0
-    prompt_version: str = "v1"
+    prompt_version: str = "v2"
     # Generic optional shape/transport knobs (usable by any compatible profile).
     stream: bool | None = None
     json_mode: bool | None = None
@@ -86,13 +109,18 @@ class ProviderProfile(BaseModel):
     health_poll_seconds: float = 2.0
     health_max_wait_seconds: float = 300.0
 
+    # keys found in `.env` (it is not exported to os.environ); never serialized
+    secrets: dict[str, str] = Field(default_factory=dict, exclude=True, repr=False)
+
     def resolve_api_key(self) -> str | None:
-        """Return the API key from the environment, or None. Never reads secrets from YAML."""
-        candidates = [self.api_key_env, *self.api_key_fallback_env]
+        """Return the API key from the environment or `.env`, or None."""
+        candidates = [self.api_key_env, *self.api_key_fallback_env, GENERIC_API_KEY]
         for name in candidates:
             if not name:
                 continue
-            value = os.environ.get(name)
+            value = self.secrets.get(name) if name == GENERIC_API_KEY else (
+                os.environ.get(name) or self.secrets.get(name)
+            )
             if value:
                 return value
         return None
@@ -110,11 +138,13 @@ class LLMConfig(BaseModel):
     temperature: float = 0.2
     max_retries: int = 3
     timeout_seconds: float = 120.0
-    concurrency: int = 4
+    concurrency: int = 1  # raise for cloud providers
     rate_limit_rps: float = 2.0
-    json_mode: bool = True
+    json_mode: bool = False
     cache_persist_every: int = 25  # response-cache disk flushes per N puts; SQLite checkpoints every chunk
-    providers: dict[str, ProviderProfile] = Field(default_factory=dict)
+    providers: dict[str, ProviderProfile] = Field(
+        default_factory=lambda: {k: ProviderProfile(**v) for k, v in DEFAULT_PROVIDERS.items()}
+    )
 
     def active_provider(self, name: str | None = None) -> ProviderProfile:
         """Return the selected profile with optional simple overrides applied.
@@ -158,7 +188,7 @@ class PrescanConfig(BaseModel):
 
 
 class ExtractionConfig(BaseModel):
-    extractor: str = "docling"
+    extractor: str = "pymupdf"  # docling | pymupdf | paddleocr | vlm
     ocr_text_length_threshold: int = 32
     ocr_image_coverage_threshold: float = 0.5
     header_footer_repetition_ratio: float = 0.5
@@ -168,8 +198,7 @@ class ExtractionConfig(BaseModel):
     table_use_layout: bool = (
         True  # PyMuPDF find_tables use_layout (accuracy vs speed); fall back if unsupported
     )
-    # No hard-coded endpoint/model; values come from config/default.yaml or env.
-    vlm_base_url: str | None = None
+    vlm_base_url: str | None = "http://127.0.0.1:11434/v1"
     vlm_model: str | None = None
     vlm_api_key_env: str | None = None
 
@@ -192,7 +221,7 @@ class ValidationConfig(BaseModel):
     """Phase-4 QA: rule checks + auto-retry + LLM reviewer + needs_review flow."""
 
     enabled: bool = True
-    max_retries: int = 0  # auto-retries per chunk after failed validation (disabled by default)
+    max_retries: int = 1  # one extra call, only for chunks that fail validation
     # escalate_provider removed - no automatic model switching
     llm_reviewer: bool = False  # LLM reviewer disabled; deterministic rules only
     checks: list[str] = Field(
@@ -224,9 +253,6 @@ class Settings(BaseModel):
     output: OutputConfig = Field(default_factory=OutputConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
-
-    # Non-field extra info about where this config came from (not user-settable).
-    config_path: str | None = None
 
     def llm_provider(self, name: str | None = None) -> ProviderProfile:
         return self.llm.active_provider(name)
@@ -271,20 +297,12 @@ def apply_env_overrides(data: dict[str, Any], environ: dict[str, str] | None = N
         if not suffix:
             continue
         path = [p.lower() for p in suffix.split(ENV_NESTED_DELIMITER) if p]
-        if not path:
+        if len(path) < 2:  # short names are handled in load_settings
             continue
         matches.append((path, _coerce_scalar(raw)))
     for path, value in sorted(matches, key=lambda item: len(item[0])):
         _set_nested(result, path, value)
     return result
-
-
-def load_yaml_config(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8") as fh:
-        loaded = yaml.safe_load(fh)
-    return loaded or {}
 
 
 def dotenv_environ() -> dict[str, str]:
@@ -303,17 +321,27 @@ def dotenv_environ() -> dict[str, str]:
     return merged
 
 
-def load_settings(config_path: Path | str | None = None, environ: dict[str, str] | None = None) -> Settings:
-    """Load settings from YAML then apply environment overrides."""
-    path = Path(config_path) if config_path else _default_config_path()
+def load_settings(environ: dict[str, str] | None = None) -> Settings:
+    """Built-in defaults plus environment overrides."""
     env = os.environ if environ is None else environ
-    # Allow pointing at an alternate config file via env.
-    env_config_path = env.get(ENV_PREFIX + "CONFIG_PATH")
-    if config_path is None and env_config_path:
-        path = Path(env_config_path)
-    data = load_yaml_config(path)
-    data = apply_env_overrides(data, env)
+    data = apply_env_overrides({"llm": {"providers": DEFAULT_PROVIDERS}}, env)
+    for name, (section, key) in SHORT_NAMES.items():
+        if env.get(name):
+            data.setdefault(section, {})[key] = env[name].strip()
     settings = Settings.model_validate(data)
-    settings.config_path = str(path)
-    # Resolve relative app paths against repo root.
+
+    llm = settings.llm
+    names = {llm.api_key_env}
+    for profile in llm.providers.values():
+        names.update([profile.api_key_env, *profile.api_key_fallback_env])
+    secrets = {n: env[n] for n in names if n and env.get(n)}
+    try:
+        selected = llm.active_provider().kind
+    except KeyError:
+        selected = None  # reported when the provider is actually used
+    for profile in llm.providers.values():
+        profile.secrets = dict(secrets)
+        # the generic key belongs to the chosen provider only (never leak it to another)
+        if profile.kind == selected and env.get(GENERIC_API_KEY):
+            profile.secrets[GENERIC_API_KEY] = env[GENERIC_API_KEY]
     return settings

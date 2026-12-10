@@ -75,4 +75,3 @@ def test_verify_llm_call_against_mock(tmp_path: Path) -> None:
     assert _captured["body"]["messages"][-1]["content"] == "say ok"
     assert _captured["auth"] == "Bearer test-secret-key"
     # The real key must never appear in the config file.
-    assert "test-secret-key" not in (REPO_ROOT / "config" / "default.yaml").read_text(encoding="utf-8")

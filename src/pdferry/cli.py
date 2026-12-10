@@ -73,7 +73,6 @@ def version() -> None:
         f"llm provider: {s.llm.provider or s.llm.active} kind={provider.kind} model={provider.model}"
     )
     typer.echo(f"extractor: {s.extraction.extractor}")
-    typer.echo(f"config: {s.config_path}")
 
 
 @app.command("llm-check")
@@ -218,7 +217,7 @@ def prescan(
         False, "--approve", help="approve the generated glossary (writes approval marker)."
     ),
     skip_glossary_approval: bool = typer.Option(
-        False, "--skip-glossary-approval", help="explicitly skip glossary approval gate."
+        False, "--skip-glossary-approval", hidden=True, help="explicitly skip glossary approval gate."
     ),
     use_llm: bool | None = typer.Option(
         None, "--use-llm/--no-llm", help="opt into LLM prescan enrichment (default: off)."
@@ -290,7 +289,7 @@ def translate(
     model: str = typer.Option(None, "--model", help="override the model id for this run."),
     base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     skip_glossary_approval: bool = typer.Option(
-        False, "--skip-glossary-approval", help="explicitly bypass glossary approval gate."
+        False, "--skip-glossary-approval", hidden=True, help="explicitly bypass glossary approval gate."
     ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:
@@ -555,7 +554,7 @@ def run_all(
         None, "--use-llm/--no-llm", help="opt into LLM prescan enrichment (default: off)."
     ),
     skip_glossary_approval: bool = typer.Option(
-        False, "--skip-glossary-approval", help="bypass glossary gate."
+        False, "--skip-glossary-approval", hidden=True, help="bypass glossary gate."
     ),
     format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx | layout-pdf."),
     output: str = typer.Option(None, "--output", help="output path."),
@@ -677,7 +676,7 @@ def retry(
     model: str = typer.Option(None, "--model", help="override the model id for this run."),
     base_url: str = typer.Option(None, "--base-url", help="override the provider base URL."),
     skip_glossary_approval: bool = typer.Option(
-        False, "--skip-glossary-approval", help="bypass glossary gate."
+        False, "--skip-glossary-approval", hidden=True, help="bypass glossary gate."
     ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
 ) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pdferry import cli, config
-from pdferry.config import DEFAULT_CONFIG_PATH, dotenv_environ, load_settings
+from pdferry.config import dotenv_environ, load_settings
 
 
 def test_dotenv_environ_and_cli_settings(tmp_path, monkeypatch) -> None:
@@ -13,7 +13,6 @@ def test_dotenv_environ_and_cli_settings(tmp_path, monkeypatch) -> None:
     )
     monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PDFERRY_CONFIG_PATH", str(DEFAULT_CONFIG_PATH))
     monkeypatch.delenv("PDFERRY_LLM__PROVIDER", raising=False)
     monkeypatch.delenv("PDFERRY_LLM__TIMEOUT_SECONDS", raising=False)
 
@@ -29,4 +28,4 @@ def test_dotenv_environ_and_cli_settings(tmp_path, monkeypatch) -> None:
     assert cli.settings().llm.provider == "ollama"
 
     # Library callers passing an explicit environ still bypass .env.
-    assert load_settings(config_path=DEFAULT_CONFIG_PATH, environ={}).llm.provider != "garlic"
+    assert load_settings(environ={}).llm.provider != "garlic"

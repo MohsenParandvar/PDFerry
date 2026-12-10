@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..models import DocumentMetadata, PageType
 
 # Defaults; callers pass thresholds from config (no hard-coded magic in pipeline,
-# these are conservative library defaults matching config/default.yaml).
+# these are conservative library defaults matching config.py).
 DEFAULT_OCR_TEXT_LENGTH_THRESHOLD = 32
 DEFAULT_OCR_IMAGE_COVERAGE_THRESHOLD = 0.5
 
