@@ -1,141 +1,130 @@
 # PDFerry
 
-AI-powered PDF translation pipeline. Takes a large PDF (text-based, scanned, or hybrid),
-extracts immutable structured content, pre-scans the whole document (glossary, summaries,
-style, cost estimate), translates with LLMs (Ollama, Anthropic, DeepSeek, OpenAI, or any
-OpenAI-compatible server), validates every chunk, and generates a readable translated PDF
-with correct RTL support.
+**Translate large PDFs with the LLM of your choice, local or cloud.**
 
-**Default language pair: English -> Persian (configurable).**
-**Phase 7 status:** optional **layout-preserving translation** (`--format layout-pdf`; original bboxes + fonts/size/line-spacing; auto-shrink; per-page standard fallback; image preservation; RTL/LTR; Docker scaffolding; baseline harness). **Phase 5** standard RTL + DOCX/Markdown; **Phase 4** QA; **Phase 6** full-scale. See `docs/phase-7-report.md`.
+PDFerry reads a PDF, builds a glossary and style notes from the whole document, translates it chunk by chunk, checks every chunk, and builds a new translated document with right-to-left support.
 
-## Requirements
+<!-- Add a before/after screenshot here. It is the most useful thing a visitor can see. -->
 
-- Python 3.11+
-- [uv](https://docs.astral.sh/uv/) (recommended) or plain `pip`
+## Features
 
-## Install (one command)
+- **Your choice of model:** Ollama, OpenAI, Anthropic, DeepSeek, or any OpenAI-compatible server.
+- **Consistent terminology:** glossary, document summaries and translation memory.
+- **Resumable:** progress is checkpointed, so an interrupted job can continue.
+- **Quality checks:** empty or truncated output, placeholders, numbers and URLs, structure and language.
+- **Several outputs:** PDF, layout-preserving PDF, DOCX, Markdown and HTML.
 
-```bash
-uv sync
-```
-
-Plain-pip fallback:
-
-```bash
-python3.11 -m venv .venv && .venv/bin/pip install -e .
-```
-
-Optional extras for later phases:
-
-```bash
-uv sync --extra extraction      # Docling
-uv sync --extra ocr             # PaddleOCR (CPU-heavy)
-uv sync --extra reconstruction  # WeasyPrint
-```
+The default language pair is **English to Persian**, and it is configurable. Other pairs have varying levels of support.
 
 ## Quick start
 
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+
 ```bash
-cp .env.example .env              # pick provider + model (+ key)
-uv run pdferry run-all book.pdf   # translated PDF ends up in data/<doc>/
+git clone https://github.com/MohsenParandvar/PDFerry.git
+cd PDFerry
+uv sync --extra reconstruction
+cp .env.example .env
 ```
 
-## Configuration
+Edit `.env` to choose a provider and model, then run:
 
-There is one place to configure: `.env`.
+```bash
+uv run pdferry run-all book.pdf
+```
+
+The translated file is written to `data/<doc>/`.
+
+PDF output uses [WeasyPrint](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html), which may need system libraries on your computer.
+
+## Choose a model
+
+All settings live in `.env`.
 
 | Variable | Meaning |
 |---|---|
 | `PDFERRY_PROVIDER` | `ollama` (default), `openai`, `anthropic`, `deepseek`, `openai-compatible` |
-| `PDFERRY_MODEL` | model id; each provider has a default |
-| `PDFERRY_API_KEY` | key for that provider (not needed for local Ollama) |
-| `PDFERRY_BASE_URL` | only for a non-default server address |
+| `PDFERRY_MODEL` | Model name |
+| `PDFERRY_API_KEY` | API key (not needed for local Ollama) |
+| `PDFERRY_BASE_URL` | Only for a non-default server address |
 
-Everything else has a built-in default in `src/pdferry/config.py`. To change one, use
-`PDFERRY_<SECTION>__<KEY>`, for example `PDFERRY_OUTPUT__TOC=false`.
+### Local, with Ollama
 
-## CLI
-
-MVP commands (Phase 0 scaffold; implemented per phase in `TODO.md`):
-
-```bash
-pdferry analyze   <pdf>                 # metadata + per-page type detection -> analysis.json
-pdferry extract   <pdf>                 # immutable elements.json + extraction_quality_report.json
-pdferry extract   <pdf> --extractor pymupdf   # override extractor (docling|pymupdf|paddleocr|vlm|rapidocr)
-pdferry extract   <pdf> --force         # new versioned file if immutable output exists and differs
-pdferry prescan   <pdf>                 # Phase 2: stats+token+cost, glossary, summaries, style; chunks
-pdferry prescan   <pdf> --approve        # approve generated glossary (writes marker); translation waits for this
-pdferry prescan   <pdf> --skip-glossary-approval --no-llm [--provider NAME] [--extractor NAME] [--json]
-pdferry translate <pdf>                 # Phase 3: provider-independent, glossary, TM, cache, checkpoint+resume
-pdferry translate <pdf> --provider ollama --model translategemma:4b --skip-glossary-approval [--json]
-pdferry translate <pdf> --provider deepseek --model deepseek-chat [--json]
-pdferry translate <pdf> --provider anthropic --model claude-sonnet-4-5 [--json]
-pdferry status    <pdf>                 # per-chunk status + totals from SQLite
-python scripts/compare_models.py <pdf> [--providers ollama,deepseek]   # compare any two profiles
-python scripts/rtl_spike.py <data/<doc>> --out out.pdf [--digits latin|persian]   # early RTL spike
-# Phase 4: quality control
-pdferry validate <pdf>                                    # rule checks + LLM reviewer on flagged; validation_report.json
-pdferry validate <pdf> --no-llm-reviewer --checks empty,truncated,placeholders,numbers_urls,structure,language
-pdferry retry   <pdf> [--chunk-id X] [--page N] [--chapter NAME]   # selective re-translation + re-validation
-pdferry retry   <pdf>                                     # re-translate needs_review + failed
-pdferry review  export  <pdf> [--output FILE]             # needs_review + failed -> JSON (source, output, issues)
-pdferry review  import  <pdf> corrections.json [--approve]  # import corrected translations; re-validate
-pdferry review  approve <pdf> [--chunk-id X ...] [--all-flagged] [--all]   # mark approved
-pdferry history <pdf> <chunk_id>                          # version history browsing (append-only)
-pdferry status  <pdf>
-
-# Golden set (Phase 4 evaluation)
-python samples/make_golden_set.py                         # synthetic 24p + scaffolding (human refs slots)
-pdferry prescan samples/golden/source/synthetic-golden-24p.pdf --no-llm --approve
-pdferry translate samples/golden/source/synthetic-golden-24p.pdf
-python scripts/evaluate_golden.py <data/<doc_id>> [--references samples/golden/references/manual] [--glossary samples/golden/glossary.csv]
-
-pdferry build <pdf>                                         # RTL Persian PDF; embedded Vazirmatn; TOC + page numbers
-pdferry build <pdf> --format layout-pdf                     # Phase-7 layout-preserving; original bboxes + auto-shrink
-pdferry build <pdf> --format layout-pdf --min-font-scale 0.5
-pdferry build <pdf> --format markdown|docx|html             # fallbacks
-pdferry build <pdf> --digits persian                        # Persian digits; default Latin
-pdferry build <pdf> --ltr                                   # LTR output
-pdferry build <pdf> --no-toc --no-page-numbers              # disable
-pdferry build <pdf> --font-path fonts/Vazirmatn-Regular.ttf # custom embedded font
-pdferry run-all <pdf> [--no-llm] [--provider X] [--skip-glossary-approval] [--format pdf]
+```env
+PDFERRY_PROVIDER=ollama
+PDFERRY_MODEL=translategemma:4b
 ```
 
-## Samples
+### Cloud
 
-- `samples/benchmarks/` — real benchmark PDFs (digital / scanned / complex). Drop yours here.
-- `samples/synthetic/` — clearly-labeled synthetic samples generated for offline testing.
-- `samples/<name>-10p.pdf` — 10-page samples cut from benchmarks.
-
-Regenerate synthetic samples + 10-page cuts:
-
-```bash
-python samples/make_synthetic_samples.py
+```env
+PDFERRY_PROVIDER=deepseek
+PDFERRY_MODEL=deepseek-chat
+PDFERRY_API_KEY=your-key
 ```
 
-## Development
+With a cloud provider, the text of your document is sent to that service.
+
+### Garlic LLM (on your local network)
+
+```env
+PDFERRY_PROVIDER=openai-compatible
+PDFERRY_MODEL=Qwen3.5-9B
+PDFERRY_BASE_URL=http://192.168.1.8:8080/v1
+PDFERRY_LLM__TIMEOUT_SECONDS=600
+```
+
+Check the connection first:
+
+```bash
+uv run pdferry llm-check --provider garlic --model Qwen3.5-9B --base-url http://192.168.1.8:8080/v1
+```
+
+## Output formats
+
+```bash
+uv run pdferry build book.pdf                       # PDF
+uv run pdferry build book.pdf --format layout-pdf   # keep the original layout
+uv run pdferry build book.pdf --format docx         # or markdown, html
+```
+
+## Check and fix a translation
+
+```bash
+uv run pdferry status book.pdf          # progress per chunk
+uv run pdferry validate book.pdf        # run quality checks
+uv run pdferry retry book.pdf           # redo failed and flagged chunks
+uv run pdferry review export book.pdf   # export flagged chunks to edit by hand
+```
+
+## Optional features
+
+Install the extras you need in one command, because `uv sync` removes extras you leave out.
+
+| Extra | Adds |
+|---|---|
+| `reconstruction` | PDF output (WeasyPrint) |
+| `extraction` | Docling extractor |
+| `ocr` | OCR for scanned pages (large download) |
+
+```bash
+uv sync --extra reconstruction --extra extraction --extra ocr
+```
+
+## Documentation
+
+- [User guide](docs/user-guide.md)
+- [Design decisions](docs/decisions.md)
+
+## Contributing
+
+Issues and pull requests are welcome.
 
 ```bash
 uv run ruff check .
 uv run pytest
 ```
 
-Decisions are recorded in `docs/decisions.md`. Baseline comparison in `docs/baseline.md`. **User guide:** `docs/user-guide.md`. Phase reports + RTL checklist + full-scale in `docs/`.
+## License
 
-## Garlic LLM (OpenAI-compatible LAN server, example)
-
-PDFerry supports a generic `garlic` provider kind (OpenAI-compatible + streaming/health-wait defaults; no built-in model/endpoint/key). Probe the server first:
-
-```bash
-uv run python scripts/probe_garlic.py --base-url http://192.168.1.8:8080/v1 --model Qwen3.5-9B
-uv run pdferry llm-check --provider garlic --model Qwen3.5-9B --base-url http://192.168.1.8:8080/v1
-```
-
-```env
-PDFERRY_PROVIDER=openai-compatible
-PDFERRY_MODEL=Qwen3.5-9B
-PDFERRY_BASE_URL=http://192.168.1.8:8080/v1
-```
-
-Generic profile options: `stream`, `json_mode`, `extra_body`, `health_url`, `wait_when_busy`, `health_poll_seconds`, `health_max_wait_seconds`.
+PDFerry is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). If you distribute a modified version, or let others use it over a network, you must offer them its source code under the same license.
