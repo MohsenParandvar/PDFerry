@@ -330,18 +330,20 @@ def translate(
 
     cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg, verbose=verbose)
-    progress = Progress(steps=1)
+    # Whole-lifecycle stages: the bar only reads 100% on the Completed line.
+    progress = Progress(steps=4)
     started = time.monotonic()
     try:
-        progress.start("Translating")
+        progress.start("Extracting")
         report = translate_for_pdf(
             pdf=Path(pdf),
             settings=cfg,
             provider_name=provider,
             skip_glossary_approval=skip_glossary_approval,
             on_progress=_on_chunk(progress),
+            on_stage=progress.start,
         )
-        progress.finish()
+        progress.complete()
     except Exception as exc:
         progress.finish()
         s.error("translate failed", extra={"error": str(exc)})
@@ -537,6 +539,7 @@ def build(
             "page_numbers",
             "page_count",
             "html_path",
+            "structure_errors",
             "build_report_path",
             "pages_total",
             "pages_layout_rendered",
@@ -559,6 +562,16 @@ def build(
         ):
             typer.echo(f"{k}: {result.get(k)}")
 
+    # fatal IR structure problems must not look like an apparently successful
+    # build: artifacts are written (for inspection) but the command exits 3;
+    # details live in build_report.json, never in document content.
+    if int(result.get("structure_errors") or 0):
+        s.error(
+            "build completed with structural errors (see build_report.json)",
+            extra={"structure_errors": result.get("structure_errors")},
+        )
+        raise typer.Exit(code=3)
+
 
 @app.command(name="run-all")
 def run_all(
@@ -580,15 +593,23 @@ def run_all(
     """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5+7 optional layout-pdf)"""
     cfg = _settings_with_llm_overrides(model=model, base_url=base_url)
     s = setup_logging(cfg, verbose=verbose)
-    progress = Progress(steps=3)
+    # Whole-lifecycle stages: Extracting -> Translating -> Validating ->
+    # Reconstructing PDF -> Finalizing; the bar only reads 100% on Completed.
+    progress = Progress(steps=5)
     started = time.monotonic()
     pdf_path = Path(pdf)
     results: dict = {}
 
+    def _stage_filter(name: str) -> None:
+        # translate_for_pdf drives Translating/Validating; reconstruction and
+        # finalization are separate stages owned by run-all itself.
+        if name in ("Translating", "Validating"):
+            progress.start(name)
+
     try:
         from .prescan_apply import run_prescan_for_pdf
 
-        progress.start("Reading PDF")
+        progress.start("Extracting")
         results["prescan"] = run_prescan_for_pdf(
             pdf=pdf_path,
             settings=cfg,
@@ -601,16 +622,16 @@ def run_all(
 
         from .translation_apply import translate_for_pdf
 
-        progress.start("Translating")
         results["translate"] = translate_for_pdf(
             pdf=pdf_path,
             settings=cfg,
             provider_name=provider,
             skip_glossary_approval=skip_glossary_approval,
             on_progress=_on_chunk(progress),
+            on_stage=_stage_filter,
         )
 
-        progress.start("Building")
+        progress.start("Reconstructing PDF")
         # Reuse the id/output dir computed by prescan; do not re-hash the PDF.
         doc_id = str(results["prescan"]["document_id"])
         out = Path(results["prescan"]["output_dir"])
@@ -651,9 +672,10 @@ def run_all(
                 settings=cfg,
                 output_dir=out,
             )
-        progress.finish()
         results["document_id"] = doc_id
         results["output_path"] = results["build"].get("output_path", str(output_path))
+        progress.start("Finalizing")
+        progress.complete()
     except Exception as exc:
         progress.finish()
         s.error("run-all failed", extra={"error": str(exc)})
@@ -665,6 +687,14 @@ def run_all(
         log = str(cfg.app.logs_path(f"{cfg.app.name}.jsonl"))
         report = results.get("translate") or {}
         _summary(report, time.monotonic() - started, str(results.get("output_path")), log)
+
+    # same contract as `build`: structural errors make the run fail loudly
+    if int((results.get("build") or {}).get("structure_errors") or 0):
+        s.error(
+            "run-all completed with structural errors (see build_report.json)",
+            extra={"structure_errors": results["build"].get("structure_errors")},
+        )
+        raise typer.Exit(code=3)
 
 
 @app.command()

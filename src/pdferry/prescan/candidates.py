@@ -13,6 +13,7 @@ from collections import Counter
 from ..llm import parse_json_list
 from ..llm_providers import ChatClient
 from ..models import Document
+from ..observability import llm_context
 from .donottranslate import ACRONYM_RE
 from .glossary import GlossaryTerm
 
@@ -175,12 +176,13 @@ def llm_candidates(
     snippets = [el.text.strip()[:500] for el in elements[:60]]
     excerpt = "\n".join(snippets)[:12000]
     prompt = LLM_GLOSSARY_PROMPT.format(source=source_lang, target=target_lang, maxn=max_candidates)
-    result = chat.complete(
-        [{"role": "system", "content": prompt}, {"role": "user", "content": excerpt}],
-        json_mode=True,
-        temperature=0.1,
-        max_tokens=2000,
-    )
+    with llm_context(operation="glossary_candidates"):
+        result = chat.complete(
+            [{"role": "system", "content": prompt}, {"role": "user", "content": excerpt}],
+            json_mode=True,
+            temperature=0.1,
+            max_tokens=2000,
+        )
     data = _unwrap_candidate_items(result.content)
     out: list[GlossaryTerm] = []
     for item in data:

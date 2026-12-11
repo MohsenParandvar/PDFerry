@@ -41,14 +41,22 @@ def test_clean_translation_passes() -> None:
 
 
 def test_fault_drop_paragraph() -> None:
-    """Injected fault: drop a whole paragraph."""
+    """Injected fault: drop a whole paragraph.
+
+    The paragraph-count change itself is a warning now (translations may
+    legitimately re-segment), but the lost content must still be caught by
+    the content checks, and the segmentation change must be flagged.
+    """
     paras = CLEAN_TRANSLATION.split("\n\n")
     assert len(paras) >= 3
     # drop the middle content paragraph (keep paragraph + list counts isolated where possible)
     broken = "\n\n".join(paras[:1] + paras[2:])
-    failed = _check(SOURCE, broken)
-    assert "structure" in failed or "length_ratio" in failed or "numbers_urls" in failed
-    assert "structure" in failed  # paragraph count check catches it
+    ctx = {**CTX, "glossary_matches": GLOSSARY_MATCHES}
+    outcome = run_validation(source=SOURCE, translation=broken, context=ctx)
+    failed = {i.check for i in outcome.issues if i.severity == "error"}
+    assert failed, "dropped paragraph content must be caught"
+    # the segmentation change is still reported (warning severity, flagged)
+    assert any(i.check == "structure" and i.severity == "warning" for i in outcome.issues)
 
 
 def test_fault_drop_list_item() -> None:

@@ -68,7 +68,7 @@ class OllamaChatClient(ChatClient):
             payload["format"] = "json"
         return payload
 
-    def complete(
+    def _complete(
         self,
         messages: list[dict],
         *,

@@ -54,7 +54,7 @@ def _load_glossary(out: Path) -> Glossary | None:
 
 def _check_approval(settings: Settings, pdf: Path, out: Path, skip_glossary_approval: bool) -> None:
     # Glossary approval removed - no approval gate
-    _ = glossary, out, skip_glossary_approval  # suppress unused variable
+    _ = (settings, pdf, out, skip_glossary_approval)
 
 
 def _context(chunk: Chunk, settings: Settings, glossary: Glossary | None) -> dict:
@@ -85,6 +85,18 @@ def _make_provider(settings: Settings, provider_name: str | None = None) -> tupl
 
 
 # Reviewer removed - deterministic rules decide chunk validity
+def _make_reviewer(settings: Settings, provider_name: str | None = None) -> None:
+    """LLM reviewer removed; deterministic rules decide chunk validity."""
+    _ = settings, provider_name
+    return None
+
+
+def _make_escalation_provider(settings: Settings) -> None:
+    """Escalation provider removed; the primary provider is always used."""
+    _ = settings
+    return None
+
+
 def _chapter_summaries(out: Path) -> dict[str, str]:
     chapter_summaries: dict[str, str] = {}
     prescan_path = out / PRESCAN_FILENAME
@@ -463,8 +475,8 @@ def retry_for_pdf(
             cache=None,  # retry forces re-translation; don't reuse cached output
             memory=None,
             model_name=f"{profile.kind}:{profile.model}",
-            escalation_provider=_make_escalation_provider(settings),
-            reviewer=_make_reviewer(settings, provider_name),
+            escalation_provider=None,  # escalation removed; deterministic rules only
+            reviewer=None,  # LLM reviewer removed; deterministic rules only
         )
 
         results: list[StoredTranslation] = []

@@ -75,7 +75,7 @@ class AnthropicChatClient(ChatClient):
             payload["system"] = "\n\n".join(system_parts)
         return payload
 
-    def complete(
+    def _complete(
         self,
         messages: list[dict],
         *,

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from ..llm import LLMUnavailable, parse_json_object
 from ..llm_providers import ChatClient
 from ..models import Document
+from ..observability import llm_context
 from .stats import ChapterInfo
 
 SUMMARY_PROMPT = (
@@ -94,8 +95,8 @@ def summarize(
     result = Summaries(llm_used=bool(chat))
     if chat is not None:
         try:
-            obj = parse_json_object(
-                chat.complete(
+            with llm_context(operation="summarize_document"):
+                raw = chat.complete(
                     [
                         {
                             "role": "system",
@@ -107,7 +108,7 @@ def summarize(
                     temperature=0.2,
                     max_tokens=600,
                 ).content
-            )
+            obj = parse_json_object(raw)
             result.document_summary = str(obj.get("summary", "")).strip()
             result.document_tone = str(obj.get("tone", "")).strip()
             result.document_audience = str(obj.get("audience", "")).strip()
@@ -121,8 +122,8 @@ def summarize(
         summary = ""
         if chat is not None:
             try:
-                obj = parse_json_object(
-                    chat.complete(
+                with llm_context(operation="summarize_chapter"):
+                    raw = chat.complete(
                         [
                             {"role": "system", "content": CHAPTER_PROMPT.format(source=source_lang)},
                             {"role": "user", "content": _chapter_text(document, ch.page_start, ch.page_end)},
@@ -131,7 +132,7 @@ def summarize(
                         temperature=0.2,
                         max_tokens=300,
                     ).content
-                )
+                obj = parse_json_object(raw)
                 summary = str(obj.get("summary", "")).strip()
             except LLMUnavailable:
                 summary = ""
@@ -148,8 +149,8 @@ def style_guide(
 ) -> StyleGuide:
     if chat is not None:
         try:
-            obj = parse_json_object(
-                chat.complete(
+            with llm_context(operation="style_guide"):
+                raw = chat.complete(
                     [
                         {
                             "role": "system",
@@ -161,7 +162,7 @@ def style_guide(
                     temperature=0.2,
                     max_tokens=600,
                 ).content
-            )
+            obj = parse_json_object(raw)
 
             # drop degenerate placeholder values (e.g. "...") from weak models; don't invent
             def _clean(v: object, default: str) -> str:

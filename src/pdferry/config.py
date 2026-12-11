@@ -235,6 +235,7 @@ class ValidationConfig(BaseModel):
             "language",
             "glossary_compliance",
             "script_mixing",
+            "leakage",
         ]
     )
     length_ratio_min: float = 0.3

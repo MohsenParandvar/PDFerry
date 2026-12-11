@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from pathlib import Path
 
 import httpx
 import pymupdf as fitz
 
 from ..models import Document, DocumentMetadata, Element, ElementType, ExtractionMethod, Page, PageType
+from ..observability import log_llm_request, llm_context
 from .base import Extractor
 from .errors import ExtractorUnavailable
 
@@ -87,12 +89,33 @@ class VLMOCRExtractor(Extractor):
                             }
                         ],
                     }
-                    try:
-                        resp = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
-                        resp.raise_for_status()
-                        content = resp.json()["choices"][0]["message"]["content"]
-                    except Exception as exc:
-                        raise ExtractorUnavailable(f"VLM-OCR failed on page {page_no}: {exc}") from exc
+                    with llm_context(operation="vlm_extract_page", chunk_id=f"page_{page_no}"):
+                        t0 = time.monotonic()
+                        try:
+                            resp = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+                            resp.raise_for_status()
+                            data = resp.json()
+                            content = data["choices"][0]["message"]["content"]
+                            usage = data.get("usage") or {}
+                            log_llm_request(
+                                provider="vlm",
+                                model=data.get("model", self.model),
+                                input_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                                output_tokens=int(usage.get("completion_tokens", 0) or 0),
+                                duration_seconds=time.monotonic() - t0,
+                                success=True,
+                            )
+                        except Exception as exc:
+                            log_llm_request(
+                                provider="vlm",
+                                model=self.model,
+                                input_tokens=0,
+                                output_tokens=0,
+                                duration_seconds=time.monotonic() - t0,
+                                success=False,
+                                error=f"{type(exc).__name__}: {exc}",
+                            )
+                            raise ExtractorUnavailable(f"VLM-OCR failed on page {page_no}: {exc}") from exc
                     blocks = _parse_blocks(content)
                     els: list[Element] = []
                     for blk in blocks:

@@ -112,6 +112,10 @@ class Element(BaseModel):
     caption_for: str | None = None  # element id this caption describes
     footnote_ref: str | None = None  # marker id for footnotes
     reference_key: str | None = None  # for reference elements
+    # list semantics: True=ordered (1. a), False=unordered (bullet), None=unknown
+    ordered: bool | None = None
+    # link annotation target attached to this element (URL or internal target)
+    hyperlink: str | None = None
     font_name: str | None = None
     font_size: float | None = None
 

@@ -11,6 +11,7 @@ from .config import Settings
 from .extraction.pipeline import extract_and_store
 from .extraction.store import read_elements
 from .models import Document
+from .observability import Stage
 from .prescan import Glossary, run_prescan
 from .prescan.prescan import GLOSSARY_FILENAME, PRESCAN_FILENAME, STYLE_FILENAME
 from .storage.ids import document_id_for, sha256_file
@@ -57,24 +58,25 @@ def run_prescan_for_pdf(
     doc_id, out = _document_dir(settings, pdf)
     document = _load_or_extract(settings, pdf, doc_id, out, extractor)
 
-    prescan_out = run_prescan(
-        document, output_dir=out, settings=settings, use_llm=use_llm, provider_name=provider_name
-    )
+    with Stage("prescan", document_id=doc_id, use_llm=use_llm):
+        prescan_out = run_prescan(
+            document, output_dir=out, settings=settings, use_llm=use_llm, provider_name=provider_name
+        )
 
-    # ---- semantic chunking ----
-    counter = make_token_counter(model=settings.llm.active_provider(provider_name).model)
-    chunks, pmap = chunk_document(
-        document,
-        target_tokens=settings.chunking.target_tokens,
-        max_tokens=settings.chunking.max_tokens,
-        counter=counter,
-    )
-    chunks_path = out / CHUNKS_FILENAME
-    chunks_path.write_text(
-        json.dumps([c.model_dump(mode="json") for c in chunks], ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (out / PLACEHOLDERS_FILENAME).write_text(pmap.model_dump_json(indent=2), encoding="utf-8")
+        # ---- semantic chunking ----
+        counter = make_token_counter(model=settings.llm.active_provider(provider_name).model)
+        chunks, pmap = chunk_document(
+            document,
+            target_tokens=settings.chunking.target_tokens,
+            max_tokens=settings.chunking.max_tokens,
+            counter=counter,
+        )
+        chunks_path = out / CHUNKS_FILENAME
+        chunks_path.write_text(
+            json.dumps([c.model_dump(mode="json") for c in chunks], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        (out / PLACEHOLDERS_FILENAME).write_text(pmap.model_dump_json(indent=2), encoding="utf-8")
 
     # ---- glossary approval removed ----
     # Simply check if glossary exists; no approval gate

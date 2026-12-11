@@ -21,6 +21,7 @@ from typing import Any
 
 from ..config import REPO_ROOT
 from ..models import Document
+from ..validation.leakage import detect_leakage
 from .rtl_spike import apply_digit_policy
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -71,6 +72,9 @@ class BuildReport:
     page_count: int = 0
     validation_report_present: bool = False
     validation_chunks_needs_review: int = 0
+    translations_sanitized: int = 0  # translations dropped (leaked pipeline text / failed)
+    structure_issues: list[str] = field(default_factory=list)  # IR integrity report
+    structure_errors: int = 0  # fatal structure issues; CLI build exits non-zero
     html_path: str = ""
     notes: list[str] = field(default_factory=list)
 
@@ -109,6 +113,64 @@ def _elements(document_dir: Path) -> list[dict]:
     for p in pages:
         flat.extend(p.get("elements", []))
     return flat
+
+
+def _load_translated_chunks(
+    document_dir: Path, report: BuildReport | None = None
+) -> list[dict]:
+    """Load translated chunks with the content safety gate applied.
+
+    A translation that contains internal pipeline/validation text (JSON
+    scaffolding, retry prompts, validation errors) is dropped and the chunk
+    renders from its source instead. `failed` chunks never render stored text.
+    This guarantees that validation/ retry text can never appear in output,
+    even for data produced before the response gate existed.
+    """
+    chunks = _load_json(document_dir / "translated_chunks.json", [])
+    if not isinstance(chunks, list):
+        return []
+    for c in chunks:
+        if not isinstance(c, dict):
+            continue
+        text = c.get("translated_text")
+        marker = detect_leakage(text) if text else None
+        if marker:
+            c["translated_text"] = None
+            if report:
+                report.translations_sanitized += 1
+                report.notes.append(
+                    f"dropped leaked translation (chunk {c.get('chunk_id', '?')}, marker={marker})"
+                )
+        if c.get("status") == "failed" and c.get("translated_text"):
+            # a failed translation stays failed: render the source, not stale text
+            c["translated_text"] = None
+            if report:
+                report.translations_sanitized += 1
+    return chunks
+
+
+def _sanitize_translated_tables(
+    translated_tables: dict[str, dict], report: BuildReport | None = None
+) -> dict[str, dict]:
+    """Drop translated tables whose cells contain leaked pipeline text."""
+    clean: dict[str, dict] = {}
+    for el_id, entry in translated_tables.items():
+        table = entry.get("translated") or {}
+        leaked = False
+        for row in table.get("rows", []) or []:
+            for cell in row.get("cells", []) or []:
+                if detect_leakage(str(cell.get("text", "") or "")):
+                    leaked = True
+                    break
+            if leaked:
+                break
+        if leaked:
+            if report:
+                report.translations_sanitized += 1
+                report.notes.append(f"dropped leaked translated table (element {el_id})")
+            continue
+        clean[el_id] = entry
+    return clean
 
 
 # --------------------------------------------------------------------- inline
@@ -164,9 +226,21 @@ def _render_list(text: str, ctx: RenderContext, ordered_hint: bool | None = None
     for ln in lines:
         m = _LIST_LINE_RE.match(ln)
         if m:
-            if ordered is None:
+            rest = m.group("rest")
+            # Chunking normalizes every list marker to "- "; recover an original
+            # numeric/alpha marker so ordered lists render as <ol> and the
+            # number is not duplicated inside the <li>.
+            inner = _LIST_LINE_RE.match(rest)
+            if inner and (inner.group("num") or inner.group("alpha")):
+                rest = inner.group("rest")
+                if ordered is None:
+                    ordered = True
+            elif inner and inner.group("bullet") and m.group("bullet"):
+                # "- - item": duplicated bullet from chunker normalization
+                rest = inner.group("rest")
+            elif ordered is None:
                 ordered = bool(m.group("num") or m.group("alpha"))
-            items.append(m.group("rest"))
+            items.append(rest)
             if ctx.report:
                 ctx.report.list_items += 1
         elif items:
@@ -458,7 +532,11 @@ def _render_chunk(chunk: dict, ctx: RenderContext, *, heading_seq: list[int]) ->
         return html_out, toc
 
     if kind == "list":
-        rendered = _render_list(text, ctx)
+        # honor the IR `ordered` flag (Phase 2) so numbered lists render <ol>
+        ordered_hint = None
+        if first_el and first_el.get("ordered") is not None:
+            ordered_hint = bool(first_el.get("ordered"))
+        rendered = _render_list(text, ctx, ordered_hint=ordered_hint)
     elif el_type == "footnote":
         inner = _render_with_placeholders(text, ctx)
         rendered = f'<aside class="footnote" role="doc-footnote">{inner}</aside>'
@@ -516,20 +594,26 @@ def render_html_document(
     elements = _elements(document_dir)
     elements_by_id = {e.get("id", ""): e for e in elements if e.get("id")}
 
-    translated_chunks: list[dict] = _load_json(document_dir / "translated_chunks.json", [])
+    translated_chunks: list[dict] = _load_translated_chunks(document_dir, report)
     placeholders_raw = _load_json(document_dir / "placeholders.json", {})
     placeholder_list = placeholders_raw.get("placeholders", []) if isinstance(placeholders_raw, dict) else []
     placeholder_map = {p.get("token"): p.get("element_id") for p in placeholder_list if p.get("token")}
     translated_tables_list: list[dict] = _load_json(document_dir / "translated_tables.json", [])
-    translated_tables = {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}
+    translated_tables = _sanitize_translated_tables(
+        {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}, report
+    )
 
     translated_by_element: dict[str, str] = {}
     for c in translated_chunks:
         t = (c.get("translated_text") or "").strip()
         if not t:
             continue
-        for el_id in c.get("element_ids", []):
-            translated_by_element[el_id] = t
+        ids = c.get("element_ids", [])
+        # only a single-element chunk owns its text; mapping a whole multi-element
+        # chunk translation onto every element would corrupt captions and refs
+        if len(ids) != 1:
+            continue
+        translated_by_element[str(ids[0])] = t
 
     caption_el_by_for: dict[str, str] = {}
     for e in elements:
@@ -662,12 +746,14 @@ def render_markdown_document(
     document_dir = Path(document_dir)
     elements = _elements(document_dir)
     elements_by_id = {e.get("id", ""): e for e in elements if e.get("id")}
-    translated_chunks: list[dict] = _load_json(document_dir / "translated_chunks.json", [])
+    translated_chunks: list[dict] = _load_translated_chunks(document_dir)
     placeholders_raw = _load_json(document_dir / "placeholders.json", {})
     placeholder_list = placeholders_raw.get("placeholders", []) if isinstance(placeholders_raw, dict) else []
     placeholder_map = {p.get("token"): p.get("element_id") for p in placeholder_list if p.get("token")}
     translated_tables_list: list[dict] = _load_json(document_dir / "translated_tables.json", [])
-    translated_tables = {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}
+    translated_tables = _sanitize_translated_tables(
+        {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}
+    )
     ctx = RenderContext(
         document_dir=document_dir,
         elements_by_id=elements_by_id,
@@ -815,12 +901,14 @@ def render_docx_document(
     document_dir = Path(document_dir)
     elements = _elements(document_dir)
     elements_by_id = {e.get("id", ""): e for e in elements if e.get("id")}
-    translated_chunks: list[dict] = _load_json(document_dir / "translated_chunks.json", [])
+    translated_chunks: list[dict] = _load_translated_chunks(document_dir)
     placeholders_raw = _load_json(document_dir / "placeholders.json", {})
     placeholder_list = placeholders_raw.get("placeholders", []) if isinstance(placeholders_raw, dict) else []
     placeholder_map = {p.get("token"): p.get("element_id") for p in placeholder_list if p.get("token")}
     translated_tables_list: list[dict] = _load_json(document_dir / "translated_tables.json", [])
-    translated_tables = {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}
+    translated_tables = _sanitize_translated_tables(
+        {t.get("element_id"): t for t in translated_tables_list if t.get("element_id")}
+    )
 
     ctx = RenderContext(
         document_dir=document_dir,
@@ -1011,6 +1099,16 @@ def reconstruct_document(
     report.validation_report_present = bool(validation_report)
     if validation_report:
         report.validation_chunks_needs_review = int(validation_report.get("chunks_needs_review", 0))
+
+    # structural integrity of the IR (chunk <-> element references, coverage,
+    # order); reported only in build_report.json, never rendered into the document
+    from ..validation.structure import format_structure_issues, verify_document_structure
+
+    structure_chunks = _load_translated_chunks(document_dir)
+    structure_elements = _elements(document_dir)
+    structure_result = verify_document_structure(structure_chunks, structure_elements)
+    report.structure_issues = format_structure_issues(structure_result)
+    report.structure_errors = sum(1 for i in structure_result if i.severity == "error")
 
     rendered_html = render_html_document(
         document_dir,

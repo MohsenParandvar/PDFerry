@@ -18,6 +18,7 @@ from .langdetect import (
     normalize_digits,
     script_counts,
 )
+from .leakage import detect_leakage
 
 # ---------------------------------------------------------------- shared regexes
 
@@ -398,6 +399,15 @@ class NumbersURLsCheck(Validator):
 
 
 class StructureCheck(Validator):
+    """Paragraph/list structure of a chunk.
+
+    Paragraph-count changes are a WARNING only: translations legitimately
+    re-segment text (merging short source lines, splitting long sentences).
+    List-item count stays an error - losing or inventing list items destroys
+    document structure. Element-level identity/order checks live in
+    `pdferry.validation.structure.verify_document_structure`.
+    """
+
     name = "structure"
 
     def validate(self, *, source: str, translation: str, context: dict | None = None) -> ValidationResult:
@@ -408,8 +418,16 @@ class StructureCheck(Validator):
             issues.append(
                 ValidationIssue(
                     check=self.name,
+                    severity="warning",
                     message="paragraph count changed",
                     detail={"source_paragraphs": len(src_paras), "translation_paragraphs": len(out_paras)},
+                )
+            )
+        if not out_paras:
+            issues.append(
+                ValidationIssue(
+                    check=self.name,
+                    message="translation has no paragraph content",
                 )
             )
         src_items = _LIST_ITEM_RE.findall(source)
@@ -422,7 +440,7 @@ class StructureCheck(Validator):
                     detail={"source_list_items": len(src_items), "translation_list_items": len(out_items)},
                 )
             )
-        return ValidationResult(passed=not issues, issues=issues)
+        return ValidationResult(passed=not any(i.severity == "error" for i in issues), issues=issues)
 
 
 class LanguageCheck(Validator):
@@ -587,6 +605,32 @@ class ScriptMixingCheck(Validator):
         return ValidationResult(passed=True, issues=issues)  # warnings don't fail
 
 
+class LeakageCheck(Validator):
+    """Reject internal pipeline text (validation errors, retry prompts, JSON
+    scaffolding) that the model echoed into its response.
+
+    This is an error-severity check: leaked content must never be accepted as
+    a translation, and must never reach the rendered document.
+    """
+
+    name = "leakage"
+
+    def validate(self, *, source: str, translation: str, context: dict | None = None) -> ValidationResult:
+        marker = detect_leakage(translation)
+        if marker is None:
+            return ValidationResult(passed=True)
+        return ValidationResult(
+            passed=False,
+            issues=[
+                ValidationIssue(
+                    check=self.name,
+                    message="translation contains internal pipeline/validation text",
+                    detail={"marker": marker},
+                )
+            ],
+        )
+
+
 ALL_CHECKS: dict[str, Validator] = {}
 
 
@@ -605,6 +649,7 @@ def _register() -> None:
         LanguageCheck(),
         GlossaryComplianceCheck(),
         ScriptMixingCheck(),
+        LeakageCheck(),
     ):
         ALL_CHECKS[v.name] = v
 

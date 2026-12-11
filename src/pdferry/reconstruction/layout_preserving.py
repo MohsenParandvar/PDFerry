@@ -35,6 +35,7 @@ import pymupdf as fitz
 
 from ..config import REPO_ROOT
 from ..models import Document
+from ..validation.leakage import detect_leakage
 from .rtl_spike import apply_digit_policy
 
 FONTS_DIR = REPO_ROOT / "fonts"
@@ -601,7 +602,10 @@ def _renderable_translated_mapping(
     ambiguous: list[dict] = []
     for chunk in translated_chunks:
         text = (chunk.get("translated_text") or "").strip()
-        if not text:
+        if not text or detect_leakage(text):
+            # leaked pipeline text is never mapped onto source elements
+            continue
+        if chunk.get("status") == "failed":
             continue
         ids = [str(x) for x in chunk.get("element_ids", []) if str(x)]
         relevant = [i for i in ids if i in renderable_ids]

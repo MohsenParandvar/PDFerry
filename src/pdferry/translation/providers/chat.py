@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from ...config import ProviderProfile
@@ -10,9 +11,9 @@ from ...llm import (
     LLMConfigurationError,
     LLMModelNotFoundError,
     LLMUnavailable,
-    parse_json_object,
 )
 from ...llm_providers import ChatClient
+from ...validation.leakage import detect_leakage, looks_like_json_envelope
 from .base import TranslationProvider, TranslationRequest, TranslationResponse
 
 
@@ -75,15 +76,103 @@ class ChatTranslationProvider(TranslationProvider):
         )
 
 
+def _repair_json_string_literals(text: str) -> str:
+    """Escape literal control characters inside JSON string values.
+
+    Small models frequently emit pretty-printed JSON with raw newlines inside
+    strings, which `json.loads` rejects. This repairs exactly that and leaves
+    everything else untouched.
+    """
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            elif ord(ch) < 0x20:
+                out.append("\\n" if ch == "\n" else "\\t" if ch == "\t" else f"\\u{ord(ch):04x}")
+                continue
+        elif ch == '"':
+            in_string = True
+        out.append(ch)
+    return "".join(out)
+
+
+def _try_parse_json_object(text: str) -> dict:
+    """Parse a JSON object from model output; tolerates fences and raw newlines."""
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.strip("`")
+        if candidate.lower().startswith("json"):
+            candidate = candidate[4:].strip()
+    attempts = [candidate]
+    start, end = candidate.find("{"), candidate.rfind("}")
+    if 0 <= start < end:
+        attempts.append(candidate[start : end + 1])
+    for attempt in attempts:
+        for variant in (attempt, _repair_json_string_literals(attempt)):
+            try:
+                obj = json.loads(variant)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                return obj
+    return {}
+
+
+def _looks_like_json_envelope(text: str) -> bool:
+    """True when the response is trying to be our JSON envelope, not content."""
+    return looks_like_json_envelope(text)
+
+
 def parse_translation(content: str, chunk_id: str) -> str:
-    """Robustly extract translation from JSON `{"chunk_id","translation"}`; fallbacks."""
-    obj = parse_json_object(content)
+    """Extract the translation from a model response, strictly.
+
+    - JSON envelope (v1 prompts, or an eager model) -> the `translation` value.
+    - Malformed JSON that only *looks* like our envelope -> rejected (retryable);
+      the raw response must never become document content.
+    - Plain text (v2 prompts) -> accepted only when it contains no internal
+      pipeline/validation text.
+
+    Raises `TranslationProviderError(retryable=True)` for anything unusable.
+    """
+    text = (content or "").strip()
+    if not text:
+        raise TranslationProviderError("empty model response", retryable=True)
+
+    obj = _try_parse_json_object(text)
     if obj:
+        translation = None
         for key in ("translation", "translated_text", "target", "text"):
-            if key in obj and str(obj[key]).strip():
-                return str(obj[key])
-    # not JSON / no key -> return trimmed raw content (still validated downstream in Phase 4)
-    return content.strip()
+            value = obj.get(key)
+            if value is not None and str(value).strip():
+                translation = str(value)
+                break
+        if translation is None:
+            raise TranslationProviderError(
+                "JSON response has no translation field", retryable=True
+            )
+        marker = detect_leakage(translation)
+        if marker:
+            raise TranslationProviderError(
+                f"response contains internal pipeline text (marker={marker})", retryable=True
+            )
+        return translation
+
+    if _looks_like_json_envelope(text):
+        raise TranslationProviderError("malformed JSON response", retryable=True)
+
+    marker = detect_leakage(text)
+    if marker:
+        raise TranslationProviderError(
+            f"response contains internal pipeline text (marker={marker})", retryable=True
+        )
+    return text
 
 
 class TranslationProviderError(RuntimeError):

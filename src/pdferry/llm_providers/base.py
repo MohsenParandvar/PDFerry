@@ -11,6 +11,7 @@ key is ever stored in YAML or source code.
 from __future__ import annotations
 
 import json
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from ..config import ProviderProfile
+from ..observability import log_llm_request
 
 
 class LLMError(RuntimeError):
@@ -257,7 +259,6 @@ class ChatClient(ABC):
             )
         return key or ""
 
-    @abstractmethod
     def complete(
         self,
         messages: list[dict],
@@ -266,6 +267,47 @@ class ChatClient(ABC):
         json_mode: bool = False,
         max_tokens: int | None = None,
     ) -> ChatResult:
+        """Template method: logs every LLM request, then delegates to `_complete`.
+
+        This is the single observability chokepoint: tokens, duration, retry flag
+        and outcome are recorded for every request, whatever the pipeline stage.
+        """
+        t0 = time.monotonic()
+        try:
+            result = self._complete(
+                messages, temperature=temperature, json_mode=json_mode, max_tokens=max_tokens
+            )
+        except Exception as exc:
+            log_llm_request(
+                provider=self.name,
+                model=self.model,
+                input_tokens=0,
+                output_tokens=0,
+                duration_seconds=time.monotonic() - t0,
+                success=False,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        log_llm_request(
+            provider=self.name,
+            model=result.model or self.model,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            duration_seconds=time.monotonic() - t0,
+            success=True,
+        )
+        return result
+
+    @abstractmethod
+    def _complete(
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.2,
+        json_mode: bool = False,
+        max_tokens: int | None = None,
+    ) -> ChatResult:
+        """Provider-specific request implementation (logged by `complete`)."""
         raise NotImplementedError
 
     def complete_stream(

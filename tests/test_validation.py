@@ -269,6 +269,7 @@ def test_run_validation_aggregation_and_flagging() -> None:
         "language",
         "glossary_compliance",
         "script_mixing",
+        "leakage",
     ]
     assert out.flagged is True
 

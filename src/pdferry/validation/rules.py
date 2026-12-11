@@ -20,6 +20,7 @@ DEFAULT_CHECKS: list[str] = [
     "language",
     "glossary_compliance",
     "script_mixing",
+    "leakage",
 ]
 
 
@@ -151,7 +152,12 @@ def summarize_issues(issues: list[ValidationIssue], *, max_items: int = 30, max_
 
 
 def build_retry_feedback(issues: list[ValidationIssue]) -> str:
-    """Feedback appended to the retry prompt listing failed checks."""
+    """Feedback appended to the retry prompt listing failed checks.
+
+    Format-neutral: it must NOT demand a specific output shape (that depends on
+    the prompt version) and must NOT quote the leaked text back. The response is
+    still gated by the leakage check, so an echo of this feedback is rejected.
+    """
     error_issues = [i for i in issues if i.severity == "error"] or issues
     summary = summarize_issues(error_issues, max_items=20, max_len=2000)
     checks = sorted({i.check for i in error_issues})
@@ -160,9 +166,11 @@ def build_retry_feedback(issues: list[ValidationIssue]) -> str:
         f"Failed checks: {', '.join(checks)}\n"
         "Issues found:\n"
         f"{summary}\n\n"
-        "Re-translate the SAME source. Fix every issue listed above. "
+        "Re-translate the SAME source text. Fix every issue listed above. "
         "Do not omit content, do not summarize, keep every number, URL, name, citation, "
         "list item and paragraph. Preserve placeholders like [[TABLE_1]], [[FORMULA_1]], "
-        "[[CODE_1]], [[FIGURE_1]] verbatim. Return ONLY the JSON object "
-        '{{"chunk_id": "<id>", "translation": "<corrected full translation>"}}.'
+        "[[CODE_1]], [[FIGURE_1]] verbatim. "
+        "Return only the translation itself, exactly in the output format requested by the "
+        "system prompt - no JSON wrapper unless the system prompt asks for one, no commentary, "
+        "and no mention of this message or of any validation."
     )

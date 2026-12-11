@@ -34,11 +34,18 @@ from .cleanup import (
 )
 from .ocr import default_ocr_engine
 
-_LIST_RE = re.compile(r"^\s*([-*•·‣◦]|\d+[.)]|[a-zA-Z][.)])\s+")
+_LIST_RE = re.compile(r"^\s*(?P<marker>[-*•·‣◦]|\d+[.)]|[a-zA-Z][.)])\s+")
 _SOFT_WRAP_RE = re.compile(r"[ \t]*\n(?!\s*(?:[-*•·‣◦]|\d+[.)])\s)\s*")
 _MONO_HINTS = ("mono", "courier", "consolas", "menlo", "sourcecodepro", "dejavusansmono")
 _FORMULA_CHARS = set("=≤≥≠≈∫∑∏√∞πθαβγδλμσΔΩ±×÷^_{}\\")  # noqa: RUF001
 _CODE_HINTS = ("{", "}", "();", "=>", "::", "def ", "class ", "import ", "function ")
+_UNORDERED_MARKERS = set("-*•·‣◦")
+
+
+def _list_ordered(match: re.Match[str]) -> bool:
+    """True for `1.` / `a)` style markers (ordered list), False for bullets."""
+    marker = match.group("marker") or ""
+    return bool(marker) and marker[0] not in _UNORDERED_MARKERS
 
 # bbox key + counter used while building, before final id assignment
 _BUILD = list  # readability
@@ -78,6 +85,57 @@ def _looks_code(text: str, font_name: str | None) -> bool:
         return True
     t = text.strip()
     return any(h in t for h in _CODE_HINTS) and "\n" in t
+
+
+def _page_links(page: fitz.Page) -> list[tuple[tuple[float, float, float, float], str]]:
+    """URI link annotations on a page: (rect, uri). Deterministic, no LLM."""
+    out: list[tuple[tuple[float, float, float, float], str]] = []
+    try:
+        for link in page.get_links():
+            uri = link.get("uri") or ""
+            rect = link.get("from")
+            if not uri or rect is None:
+                continue
+            try:
+                out.append(((float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)), uri))
+            except (AttributeError, TypeError, ValueError):
+                continue
+    except Exception:
+        return []
+    return out
+
+
+def _attach_link(
+    el: Element,
+    bbox_t: tuple[float, float, float, float],
+    links: list[tuple[tuple[float, float, float, float], str]],
+) -> Element:
+    """Attach the first link annotation whose rect covers the element center."""
+    if el.hyperlink or not links:
+        return el
+    cx = (bbox_t[0] + bbox_t[2]) / 2.0
+    cy = (bbox_t[1] + bbox_t[3]) / 2.0
+    for (x0, y0, x1, y1), uri in links:
+        if x0 <= cx <= x1 and y0 <= cy <= y1:
+            return el.model_copy(update={"hyperlink": uri})
+    return el
+
+
+def _interleave_reading_order(elements: list[Element], page_width: float) -> list[Element]:
+    """Re-establish reading order across text, tables and figures on a page.
+
+    Tables and figures are produced separately from text blocks; without this
+    pass they would all land at the end of the page, breaking element order.
+    Elements without a bbox keep their relative order after the boxed ones.
+    """
+    boxed = [e for e in elements if e.bbox is not None]
+    if len(boxed) < 2:
+        return elements
+    boxes = [tuple(e.bbox.as_list()) for e in boxed]  # type: ignore[union-attr]
+    order = order_reading_order(boxes, page_width)
+    merged = [boxed[i] for i in order]
+    unboxed = [e for e in elements if e.bbox is None]
+    return merged + unboxed
 
 
 class PyMuPDFExtractor(Extractor):
@@ -158,6 +216,9 @@ class PyMuPDFExtractor(Extractor):
                     elements.extend(
                         self._figure_elements(doc, page, page_no, document_id, output_dir=figures_dir)
                     )
+                    # tables/figures are built separately from text blocks: put
+                    # everything back into true reading order for this page
+                    elements = _interleave_reading_order(elements, pw)
 
                 page_type = analysis.page_type
                 page_model = Page(
@@ -293,19 +354,23 @@ class PyMuPDFExtractor(Extractor):
             etype = ElementType.PARAGRAPH
             level: int | None = None
             translatable = True
+            ordered: bool | None = None
             if _looks_formula(text):
                 etype = ElementType.FORMULA
                 translatable = False
             elif _looks_code(text, font_name):
                 etype = ElementType.CODE
                 translatable = False
-            elif _LIST_RE.match(text):
-                etype = ElementType.LIST_ITEM
-            elif (font_size >= body_size * 1.15 or bold) and len(text) < 200:
-                etype = ElementType.HEADING
-                level = 1 if font_size >= body_size * 1.5 else 2
-            elif is_caption_text(text):
-                etype = ElementType.CAPTION
+            else:
+                list_match = _LIST_RE.match(text)
+                if list_match:
+                    etype = ElementType.LIST_ITEM
+                    ordered = _list_ordered(list_match)
+                elif (font_size >= body_size * 1.15 or bold) and len(text) < 200:
+                    etype = ElementType.HEADING
+                    level = 1 if font_size >= body_size * 1.5 else 2
+                elif is_caption_text(text):
+                    etype = ElementType.CAPTION
 
             cleaned = fix_hyphenation(text) if self.config.fix_hyphenation else text
             # Visual line wraps are not content: join them (keep list item breaks).
@@ -326,11 +391,19 @@ class PyMuPDFExtractor(Extractor):
                         confidence=None,
                         translatable=translatable,
                         extraction_method=ExtractionMethod.TEXT,
+                        ordered=ordered,
                         font_name=font_name,
                         font_size=font_size,
                     ),
                 )
             )
+
+        # attach link annotations to the elements they cover
+        links = _page_links(page)
+        if links and raw:
+            raw = [
+                (bbox, _attach_link(el, bbox, links)) for bbox, el in raw
+            ]
 
         # reading order (multi-column aware)
         order = order_reading_order([b for b, _ in raw], pw)

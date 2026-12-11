@@ -35,6 +35,7 @@ class Progress:
         self.title = ""
         self.done = self.total = self.skipped = 0
         self.started = time.monotonic()
+        self._pipeline_started = time.monotonic()  # never reset; whole-lifecycle timer
         self._lock = threading.RLock()
         self._stop: threading.Event | None = None
         self.warned = False
@@ -98,4 +99,19 @@ class Progress:
         with self._lock:
             self._draw()
             self.stream.write("\n")
+            self.stream.flush()
+
+    def complete(self, message: str = "Completed") -> None:
+        """Final line of the whole pipeline: only here may progress read 100%.
+
+        The per-stage bars describe their own stage; the pipeline itself reaches
+        completion exactly once, when every stage has finished.
+        """
+        self.finish()
+        text = f"[{self.steps}/{self.steps}] {message}  {fmt_time(time.monotonic() - self._pipeline_started)}"
+        with self._lock:
+            if self.live:
+                self.stream.write("\r\x1b[2K" + text + "\n")
+            else:
+                print(text, file=self.stream, flush=True)
             self.stream.flush()

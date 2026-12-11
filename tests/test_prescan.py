@@ -16,11 +16,16 @@ SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "benchmarks"
 
 
 def _doc(name: str = "synthetic-complex-10p", tmp_path: Path | None = None):  # type: ignore[assignment]
+    import tempfile
+
     from pdferry.config import ExtractionConfig
     from pdferry.extraction.pipeline import extract_and_store
 
     cfg = ExtractionConfig.model_validate({"extractor": "pymupdf"})
-    out = (tmp_path or Path("/tmp/opencode/prescan_test")) / name
+    # fresh dir when no tmp_path: elements.json is immutable, a fixed dir would
+    # break on the second run with ImmutableExtractionError
+    root = tmp_path or Path(tempfile.mkdtemp(prefix="prescan_test_"))
+    out = root / name
     out.mkdir(parents=True, exist_ok=True)
     document, _, _ = extract_and_store(SAMPLES / f"{name}.pdf", document_id=name, output_dir=out, config=cfg)
     return document

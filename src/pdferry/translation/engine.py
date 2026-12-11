@@ -23,9 +23,11 @@ from pydantic import BaseModel, Field
 from ..chunking import Chunk
 from ..config import Settings
 from ..models import Table
+from ..observability import llm_context
 from ..prescan import Glossary
 from ..storage import SQLiteTranslationStore, StoredTranslation, TranslationStatus
 from ..validation.base import ValidationIssue
+from ..validation.leakage import contains_leakage
 from ..validation.llm_reviewer import LLMReviewer
 from ..validation.rules import (
     build_retry_feedback,
@@ -39,8 +41,20 @@ from .cache import CacheEntry, ResponseCache, cache_key
 # TranslationMemory removed - using ResponseCache for chunk caching
 from .prompt_builder import build_refine_request, build_translation_request
 from .providers.base import TranslationProvider
+from .providers.chat import TranslationProviderError
 
 TABLE_PLACEHOLDER_KIND = "TABLE"
+
+# Short, format-neutral corrective instruction for responses that were rejected
+# at the response gate (malformed JSON / echoed pipeline text). Deliberately
+# contains no validation details, so echoing it cannot reproduce issue text.
+_RESPONSE_RETRY_FEEDBACK = (
+    "Your previous response could not be used as a translation (invalid or "
+    "contaminated output). Re-translate the SAME source text and return only the "
+    "translation itself, in exactly the output format requested by the system "
+    "prompt. Do not wrap it unless the system prompt asks for a wrapper, and do "
+    "not quote, mention, or translate any previous message or validation note."
+)
 
 
 def source_hash_for(
@@ -110,6 +124,9 @@ class ChunkResult(BaseModel):
     llm_review: dict | None = None
     llm_review_skipped_reason: str | None = None
     attempts: list[AttemptInfo] = Field(default_factory=list)
+    # response gate rejected the provider output (malformed JSON / leaked
+    # pipeline text) and the chunk may be retried or marked failed
+    retryable_failure: bool = False
 
 
 def _simple_result(
@@ -244,7 +261,8 @@ class TranslationEngine:
         vcontext = self._validation_context(chunk)
 
         # ---------- ResponseCache exact match ----------
-        # Check if this exact chunk+settings was already translated
+        # Check if this exact chunk+settings was already translated.
+        # Cached text that contains leaked pipeline content is never served.
         cache_key_val = cache_key(
             source_text=source_text,
             prompt_version=self.prompt_version,
@@ -257,7 +275,7 @@ class TranslationEngine:
         )
         if self.cache is not None:
             cache_hit = self.cache.get(cache_key_val)
-            if cache_hit is not None:
+            if cache_hit is not None and not contains_leakage(cache_hit.translation):
                 if not validation_on:
                     return _simple_result(cid, TranslationStatus.TRANSLATED, cache_hit.translation, from_cache=True)
                 outcome = run_validation(
@@ -304,7 +322,7 @@ class TranslationEngine:
         )
         if self.cache is not None:
             hit = self.cache.get(key)
-            if hit is not None:
+            if hit is not None and not contains_leakage(hit.translation):
                 if not validation_on:
                     return _simple_result(cid, TranslationStatus.TRANSLATED, hit.translation, from_cache=True)
                 outcome = run_validation(
@@ -340,6 +358,10 @@ class TranslationEngine:
         retry_feedback: str | None = None
         val_retry_count = 0
         provider_retry_total = 0
+        # budget for responses rejected at the response gate (malformed JSON,
+        # echoed pipeline text): retry ONLY this chunk, then fail it
+        response_retry_budget = max(1, int(self.settings.validation.max_retries))
+        response_retry_count = 0
         total_input = 0
         total_output = 0
         total_cost = 0.0
@@ -380,11 +402,17 @@ class TranslationEngine:
                         retry_count=res.retry_count,
                     )
                 )
+                if res.retryable_failure and response_retry_count < response_retry_budget:
+                    # invalid response: retry only this chunk with a clean nudge
+                    response_retry_count += 1
+                    retry_feedback = _RESPONSE_RETRY_FEEDBACK
+                    continue
                 return ChunkResult(
                     chunk_id=cid,
                     status=TranslationStatus.FAILED,
+                    translated_text=None,  # a failed chunk never carries bad text forward
                     error=err,
-                    retry_count=provider_retry_total + val_retry_count,
+                    retry_count=provider_retry_total + val_retry_count + response_retry_count,
                     input_tokens=total_input,
                     output_tokens=total_output,
                     cost_usd=total_cost,
@@ -393,6 +421,7 @@ class TranslationEngine:
                     validation_issues=[ValidationIssue(check="provider", message=err, severity="error")],
                     attempts=attempts,
                     validation_retry_count=val_retry_count,
+                    retryable_failure=res.retryable_failure,
                 )
 
             resp = res
@@ -485,6 +514,29 @@ class TranslationEngine:
             retry_feedback = build_retry_feedback(outcome.issues)
 
         assert resp is not None
+        # final safety gate: leaked/internal text is never accepted as content
+        if contains_leakage(translation):
+            return ChunkResult(
+                chunk_id=cid,
+                status=TranslationStatus.FAILED,
+                translated_text=None,
+                error="translation contains internal pipeline text",
+                retry_count=provider_retry_total + val_retry_count + response_retry_count,
+                input_tokens=total_input,
+                output_tokens=total_output,
+                cost_usd=total_cost,
+                latency_seconds=total_latency,
+                validation_passed=False,
+                validation_issues=[
+                    ValidationIssue(
+                        check="leakage",
+                        message="translation contains internal pipeline/validation text",
+                        severity="error",
+                    )
+                ],
+                attempts=attempts,
+                validation_retry_count=val_retry_count,
+            )
         final_status = TranslationStatus.VALIDATED if outcome.passed else TranslationStatus.NEEDS_REVIEW
 
         # LLM reviewer removed - deterministic rules decide chunk validity
@@ -642,31 +694,44 @@ class TranslationEngine:
                 }
             )
 
-        self.limiter.acquire()
-        try:
-            self._wait_for_health_if_needed(provider)
-            resp = provider.translate(request)
-            translation = resp.translation
-            # two-pass refinement removed
-            return ChunkResult(
-                chunk_id=cid,
-                status=TranslationStatus.TRANSLATED,
-                translated_text=translation,
-                retry_count=0,
-                input_tokens=resp.input_tokens,
-                output_tokens=resp.output_tokens,
-                cost_usd=resp.cost_usd,
-                latency_seconds=resp.latency_seconds,
-                model=resp.model,
-            )
-        except Exception as exc:
-            last_error = f"{type(exc).__name__}: {exc}"
-            return ChunkResult(
-                chunk_id=cid,
-                status=TranslationStatus.FAILED,
-                error=last_error,
-                retry_count=0,
-            )
+        # Structured LLM context: every request logged with operation/chunk/attempt.
+        operation = "translate_table_cell" if cid.startswith("cell_") else "translate_chunk"
+        with llm_context(operation=operation, chunk_id=cid, attempt=attempt, retry=attempt > 1):
+            self.limiter.acquire()
+            try:
+                self._wait_for_health_if_needed(provider)
+                resp = provider.translate(request)
+                translation = resp.translation
+                # two-pass refinement removed
+                return ChunkResult(
+                    chunk_id=cid,
+                    status=TranslationStatus.TRANSLATED,
+                    translated_text=translation,
+                    retry_count=0,
+                    input_tokens=resp.input_tokens,
+                    output_tokens=resp.output_tokens,
+                    cost_usd=resp.cost_usd,
+                    latency_seconds=resp.latency_seconds,
+                    model=resp.model,
+                )
+            except TranslationProviderError as exc:
+                # response gate rejected the output (malformed JSON / pipeline text);
+                # `retryable` decides whether the engine may retry this chunk
+                return ChunkResult(
+                    chunk_id=cid,
+                    status=TranslationStatus.FAILED,
+                    error=str(exc),
+                    retry_count=0,
+                    retryable_failure=exc.retryable,
+                )
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                return ChunkResult(
+                    chunk_id=cid,
+                    status=TranslationStatus.FAILED,
+                    error=last_error,
+                    retry_count=0,
+                )
 
     def _refine(
         self,

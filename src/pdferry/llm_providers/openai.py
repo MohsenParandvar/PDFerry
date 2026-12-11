@@ -84,7 +84,7 @@ class OpenAIChatClient(ChatClient):
         # (Garlic supports streaming, but non-streaming was verified by probe.)
         return bool(stream) if stream is not None else False
 
-    def complete(
+    def _complete(
         self,
         messages: list[dict],
         *,
