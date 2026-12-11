@@ -50,8 +50,21 @@ class CountingChatClient(ChatClient):
         max_tokens: int | None = None,
     ) -> ChatResult:
         # record the user prompt (last message): enough to identify the request
-        self.prompts.append(str(messages[-1].get("content", "")) if messages else "")
-        return ChatResult(content="ترجمه.", model="fake-model", input_tokens=10, output_tokens=5)
+        user = str(messages[-1].get("content", "")) if messages else ""
+        self.prompts.append(user)
+        # Table-cell batch requests ask for a JSON mapping; answer in that shape.
+        if '"cells"' in user and '"translations"' in " ".join(
+            str(m.get("content", "")) for m in messages
+        ):
+            try:
+                payload = json.loads(user)
+                cells = payload.get("cells") or {}
+                content = json.dumps({"translations": {k: "ترجمه." for k in cells}})
+            except Exception:
+                content = "ترجمه."
+        else:
+            content = "ترجمه."
+        return ChatResult(content=content, model="fake-model", input_tokens=10, output_tokens=5)
 
 
 def _counting_provider() -> ChatTranslationProvider:
@@ -127,12 +140,12 @@ def test_progress_total_includes_post_chunk_table_cells(tmp_path, monkeypatch) -
     # chunk loop finished but table cells pending -> visible, not 100%
     assert (1, 1 + CELL_COUNT) in progress
 
-    # all LLM work happened: 1 chunk + 3 unique table cell texts
+    # all LLM work happened: 1 chunk + 1 batched table request (3 cells in one call)
     prompts = provider.chat.prompts
-    assert len(prompts) == 1 + CELL_COUNT
+    assert len(prompts) == 2  # 1 chunk + 1 batch (was 1+3 before batching)
     assert SOURCE in prompts[0]
     for cell_text in ("Name", "Count", "Alice"):
-        assert any(cell_text in p for p in prompts[1:])
+        assert cell_text in prompts[1]  # all 3 cells sent in a single batch request
 
 
 def test_stage_logs_show_llm_calls_after_chunk_loop(tmp_path, monkeypatch, caplog) -> None:
@@ -151,24 +164,24 @@ def test_stage_logs_show_llm_calls_after_chunk_loop(tmp_path, monkeypatch, caplo
     # the chunk loop has already reported 100% of chunks.
     assert stages["translate_chunks"].llm_calls == 1
     assert stages["translate_chunks"].items == 1
-    assert stages["translate_tables"].llm_calls == CELL_COUNT
+    # Batched: 3 cells -> 1 LLM request (was 3 before batching).
+    assert stages["translate_tables"].llm_calls == 1
     assert stages["translate_tables"].items == CELL_COUNT
-    assert stages["translate_tables"].input_tokens == 10 * CELL_COUNT
-    assert stages["translate_tables"].output_tokens == 5 * CELL_COUNT
+    assert stages["translate_tables"].input_tokens == 10
+    assert stages["translate_tables"].output_tokens == 5
 
     # deterministic stages consume zero tokens
     assert stages["validation"].llm_calls == 0
     assert stages["validation"].input_tokens == 0
     assert stages["finalize"].llm_calls == 0
 
-    # per-request log lines carry the table operation + chunk id
+    # per-request log line carries the batch operation (3 cells in one call)
     table_reqs = [
         r
         for r in caplog.records
-        if r.getMessage() == "llm_request" and r.operation == "translate_table_cell"
+        if r.getMessage() == "llm_request" and r.operation == "translate_table_cell_batch"
     ]
-    assert len(table_reqs) == CELL_COUNT
-    assert all(r.chunk_id.startswith("cell_t1_") for r in table_reqs)
+    assert len(table_reqs) == 1
     assert all(r.success and r.input_tokens == 10 and r.output_tokens == 5 for r in table_reqs)
     assert all(r.stage == "translate_tables" for r in table_reqs)
     chunk_reqs = [

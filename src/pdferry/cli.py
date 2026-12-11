@@ -323,7 +323,7 @@ def translate(
         False, "--skip-glossary-approval", hidden=True, help="explicitly bypass glossary approval gate."
     ),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="show log messages."),
+    verbose: int = typer.Option(0, "--verbose", "-v", count=True, help="show log messages (-vv for full chunk details)."),
 ) -> None:
     """Translate semantic chunks: provider-independent, glossary, TM, cache, checkpoint+resume. (Phase 3)"""
     from .translation_apply import translate_for_pdf
@@ -588,7 +588,7 @@ def run_all(
     format: str = typer.Option("pdf", "--format", help="pdf | html | markdown | docx | layout-pdf."),
     output: str = typer.Option(None, "--output", help="output path."),
     json_output: bool = typer.Option(False, "--json", help="machine-readable output."),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="show log messages."),
+    verbose: int = typer.Option(0, "--verbose", "-v", count=True, help="show log messages (-vv for full chunk details)."),
 ) -> None:
     """Run full pipeline: prescan -> translate -> validate -> build. (Phase 5+7 optional layout-pdf)"""
     cfg = _settings_with_llm_overrides(model=model, base_url=base_url)

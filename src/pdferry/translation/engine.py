@@ -13,17 +13,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+logger = logging.getLogger("pdferry.translation")
 
 from pydantic import BaseModel, Field
 
 from ..chunking import Chunk
 from ..config import Settings
 from ..models import Table
-from ..observability import llm_context
+from ..observability import current_stage, llm_context
 from ..prescan import Glossary
 from ..storage import SQLiteTranslationStore, StoredTranslation, TranslationStatus
 from ..validation.base import ValidationIssue
@@ -195,6 +199,27 @@ class RateLimiter:
 
 
 class TranslationEngine:
+    def _wall_clock_timeout(self) -> float:
+        # Hard upper bound per LLM call. httpx read-timeout can be defeated when a
+        # server drips bytes slowly; this guarantees we never hang forever.
+        t = float(getattr(self.settings.llm, "timeout_seconds", 120.0) or 120.0)
+        return max(30.0, min(t, 300.0))
+
+    def _run_with_wall_timeout(self, fn, *, timeout: float):
+        ex = ThreadPoolExecutor(max_workers=1)
+        fut = ex.submit(fn)
+        try:
+            return fut.result(timeout=timeout)
+        except TimeoutError as exc:
+            ex.shutdown(wait=False, cancel_futures=True)
+            raise TimeoutError(f"LLM call exceeded wall-clock timeout ({timeout}s)") from exc
+        finally:
+            # if completed, don't block; if timed out we already shut down
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+
     def __init__(
         self,
         provider: TranslationProvider,
@@ -245,6 +270,20 @@ class TranslationEngine:
             model=self.model_name,
             target_language=self.langs.target,
             extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+        )
+        logger.debug(
+            "chunk_start",
+            extra={
+                "stage": current_stage(),
+                "chunk_id": cid,
+                "kind": chunk.kind.value if hasattr(chunk.kind, "value") else str(chunk.kind),
+                "page_start": chunk.page_start,
+                "page_end": chunk.page_end,
+                "page_range": chunk.page_range,
+                "token_count": chunk.token_count,
+                "chars": len(source_text),
+                "source_text": source_text,
+            },
         )
 
         validation_on = bool(self.settings.validation.enabled)
@@ -625,13 +664,19 @@ class TranslationEngine:
         poll = float(getattr(profile, "health_poll_seconds", 2.0) or 2.0)
         max_wait = float(getattr(profile, "health_max_wait_seconds", 300.0) or 300.0)
         waited = 0.0
+        logged = False
         while waited <= max_wait:
             health = check_health(profile, timeout=min(5.0, max_wait + 1))
             if not health.get("reachable"):
                 # do not abort in-progress run because of health probe alone
                 return
             if not health.get("busy"):
+                if logged:
+                    logger.info("provider_health_ready", extra={"stage": current_stage(), "waited_seconds": round(waited, 1)})
                 return
+            if not logged:
+                logger.info("provider_health_wait", extra={"stage": current_stage(), "poll_seconds": poll, "max_wait_seconds": max_wait})
+                logged = True
             time.sleep(poll)
             waited += poll
 
@@ -698,9 +743,17 @@ class TranslationEngine:
         operation = "translate_table_cell" if cid.startswith("cell_") else "translate_chunk"
         with llm_context(operation=operation, chunk_id=cid, attempt=attempt, retry=attempt > 1):
             self.limiter.acquire()
+            t0 = time.monotonic()
+            logger.info(
+                "llm_dispatch",
+                extra={"stage": current_stage(), "operation": operation, "chunk_id": cid, "attempt": attempt, "model": self.model_name},
+            )
             try:
                 self._wait_for_health_if_needed(provider)
-                resp = provider.translate(request)
+                resp = self._run_with_wall_timeout(
+                    lambda: provider.translate(request),
+                    timeout=self._wall_clock_timeout(),
+                )
                 translation = resp.translation
                 # two-pass refinement removed
                 return ChunkResult(
@@ -883,6 +936,17 @@ class TranslationEngine:
             target_language=self.langs.target,
             extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
         )
+        logger.debug(
+            "chunk_done",
+            extra={
+                "stage": current_stage(),
+                "chunk_id": chunk.chunk_id,
+                "status": res.status.value if hasattr(res.status, "value") else str(res.status),
+                "chars": len(chunk.source_text),
+                "source_text": chunk.source_text,
+                "translated_text": res.translated_text or "",
+            },
+        )
 
         def _record(
             *,
@@ -967,55 +1031,343 @@ class TranslationEngine:
         elif res.status == TranslationStatus.NEEDS_REVIEW:
             report.needs_review += 1
 
-    # ---- table cell-by-cell ----
+    # ---- table cell-by-cell (batched) ----
+    def _table_batch_size(self) -> int:
+        return max(1, int(getattr(self.settings.chunking, "batch_table_cells", 3) or 1))
+
+    def _cell_source_hash(self, text: str) -> str:
+        extra = getattr(getattr(self.provider, "profile", None), "extra_body", None)
+        return source_hash_for(
+            text,
+            self.prompt_version,
+            self.glossary_version,
+            model=self.model_name,
+            target_language=self.langs.target,
+            extra_body=extra,
+        )
+
+    def _make_cell_chunk(self, text: str, *, element_id: str, page_number: int | None) -> Chunk:
+        sh = self._cell_source_hash(text)
+        return Chunk(
+            chunk_id=f"cell_{element_id}_{sh[:16]}",
+            document_id=self.document_id,
+            source_text=text,
+            element_ids=[element_id],
+            page_start=page_number or 1,
+            page_end=page_number or 1,
+            kind="other",
+            token_count=1,
+        )
+
+    def _translate_single_cell(self, text: str, *, element_id: str, page_number: int | None) -> ChunkResult:
+        return self.translate_chunk(self._make_cell_chunk(text, element_id=element_id, page_number=page_number))
+
+    def _parse_batch_translations(self, content: str, keys: list[str]) -> dict[str, str]:
+        """Parse a batch response into key->translation.
+
+        Raises ValueError only when the response is not a usable JSON mapping at all.
+        Missing/empty keys are omitted so the caller can retry just those cells.
+        """
+        obj = None
+        text = (content or "").strip()
+        # try fenced/embedded JSON
+        candidates = [text]
+        start, end = text.find("{"), text.rfind("}")
+        if 0 <= start < end:
+            candidates.append(text[start : end + 1])
+        for cand in candidates:
+            try:
+                parsed = json.loads(cand)
+            except Exception:
+                continue
+            if isinstance(parsed, dict):
+                obj = parsed
+                break
+        if obj is None:
+            raise ValueError("batch response is not valid JSON object")
+        # accept {"translations": {...}} or direct map
+        mapping = obj.get("translations") if isinstance(obj.get("translations"), dict) else obj
+        if not isinstance(mapping, dict):
+            raise ValueError("batch response missing translations map")
+        out: dict[str, str] = {}
+        for k in keys:
+            if k not in mapping:
+                continue
+            v = mapping[k]
+            if isinstance(v, str) and v.strip():
+                out[k] = v
+            elif isinstance(v, dict):
+                # tolerate {"text": "..."} / {"translation": "..."}
+                for vk in ("translation", "translated_text", "text", "target", "value"):
+                    vv = v.get(vk)
+                    if isinstance(vv, str) and vv.strip():
+                        out[k] = vv
+                        break
+        return out
+
+    def _translate_cells_batch(
+        self,
+        texts: list[str],
+        *,
+        element_id: str,
+        page_number: int | None,
+    ) -> dict[str, ChunkResult]:
+        """Translate a small batch of unique cell texts in ONE LLM request.
+
+        Returns per-text ChunkResult. On batch-level failure (parse/missing),
+        callers retry affected cells individually (never the whole table).
+        """
+        if len(texts) == 1:
+            t = texts[0]
+            return {t: self._translate_single_cell(t, element_id=element_id, page_number=page_number)}
+
+        chat = getattr(self.provider, "chat", None)
+        if chat is None:
+            # fallback: no direct chat client available
+            return {t: self._translate_single_cell(t, element_id=element_id, page_number=page_number) for t in texts}
+
+        keys = [str(i + 1) for i in range(len(texts))]
+        key_to_text = {k: t for k, t in zip(keys, texts)}
+        payload = {
+            "source_language": self.langs.source,
+            "target_language": self.langs.target,
+            "cells": key_to_text,
+        }
+        system = (
+            "You translate spreadsheet/table cell values. "
+            "Return ONLY a JSON object with this exact shape: "
+            '{"translations":{"<key>":"<translated text>", ...}}. '
+            "Translate each cell value independently. Preserve numbers, symbols, emails, URLs, codes, "
+            "and placeholders exactly. Keep meaning faithful. No markdown, no extra keys, no commentary."
+        )
+        user = json.dumps(payload, ensure_ascii=False)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+        with llm_context(operation="translate_table_cell_batch", chunk_id=f"batch_{element_id}", attempt=1, retry=False):
+            self.limiter.acquire()
+            t0 = time.monotonic()
+            logger.info(
+                "translate_table_batch_dispatch",
+                extra={"stage": current_stage(), "element_id": element_id, "batch_cells": len(texts), "llm_cells": len(texts)},
+            )
+            try:
+                self._wait_for_health_if_needed(self.provider)
+                res = self._run_with_wall_timeout(
+                    lambda: chat.complete(
+                        messages,
+                        temperature=self.settings.llm.temperature,
+                        json_mode=self.settings.llm.json_mode,
+                    ),
+                    timeout=self._wall_clock_timeout(),
+                )
+                latency = time.monotonic() - t0
+                parsed = self._parse_batch_translations(res.content, keys)
+            except Exception as exc:
+                logger.info(
+                    "table_batch_failed",
+                    extra={
+                        "stage": current_stage(),
+                        "element_id": element_id,
+                        "batch_size": len(texts),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                )
+                # batch failed -> retry ONLY affected cells individually
+                return {t: self._translate_single_cell(t, element_id=element_id, page_number=page_number) for t in texts}
+
+        # Distribute tokens/cost/latency across batch items (for reporting).
+        n = max(1, len(texts))
+        per_in = int((res.input_tokens or 0) / n)
+        per_out = int((res.output_tokens or 0) / n)
+        in_price = getattr(getattr(self.provider, "profile", None), "input_price_per_1m", 0.0) or 0.0
+        out_price = getattr(getattr(self.provider, "profile", None), "output_price_per_1m", 0.0) or 0.0
+        per_cost = (res.input_tokens or 0) / 1_000_000 * in_price + (res.output_tokens or 0) / 1_000_000 * out_price
+        per_cost = per_cost / n
+
+        results: dict[str, ChunkResult] = {}
+        retry_individually: list[str] = []
+        for k, text in key_to_text.items():
+            translated = parsed.get(k, "")
+            # deterministic validation (no LLM). if it fails, retry only this cell.
+            vcontext = self._validation_context(
+                self._make_cell_chunk(text, element_id=element_id, page_number=page_number), kind="table_cell"
+            )
+            if self.settings.validation.enabled:
+                outcome = run_validation(
+                    source=text,
+                    translation=translated,
+                    context=vcontext,
+                    check_names=list(self.settings.validation.checks),
+                    settings=self.settings,
+                )
+                passed = outcome.passed
+                issues = outcome.issues
+            else:
+                outcome = None
+                passed = True
+                issues = []
+            if passed and translated.strip() and not contains_leakage(translated):
+                results[text] = ChunkResult(
+                    chunk_id=f"cell_{element_id}_{self._cell_source_hash(text)[:16]}",
+                    status=TranslationStatus.TRANSLATED,
+                    translated_text=translated,
+                    input_tokens=per_in,
+                    output_tokens=per_out,
+                    cost_usd=per_cost,
+                    latency_seconds=latency / n,
+                    model=res.model or self.model_name,
+                    validation_passed=True,
+                    validation_issues=issues,
+                )
+            else:
+                retry_individually.append(text)
+
+        for text in retry_individually:
+            # retry ONLY the affected cells (individual path does its own validation+retry)
+            results[text] = self._translate_single_cell(text, element_id=element_id, page_number=page_number)
+        return results
+
     def translate_table(
-        self, table: Table, *, element_id: str, page_number: int | None = None
+        self, table: Table, *, element_id: str, page_number: int | None = None, on_cell_done=None
     ) -> tuple[Table, int]:
-        """Translate a table cell by cell (never as free prose). Returns (translated_table, n_cells)."""
-        work = []
+        """Translate table cell values in batches (never as free prose).
+
+        Batches up to `chunking.batch_table_cells` unique translatable cells per LLM
+        request, dedupes identical strings, skips emails/URLs/numeric/identifiers,
+        validates each cell deterministically, and retries only affected cells on
+        batch failure. Returns (translated_table, n_cells_translated).
+        """
+        total_cells = 0
+        skipped_cells = 0
+        work: list[str] = []
         for row in table.rows:
             for cell in row.cells:
+                total_cells += 1
                 if not cell.text.strip() or _is_non_translatable_cell(cell.text):
+                    skipped_cells += 1
                     continue
-                work.append(cell)
+                work.append(cell.text)
 
-        # dedupe by text, but keep per-cell reporting
-        unique_texts: list[str] = list(dict.fromkeys(c.text for c in work))
+        unique_texts: list[str] = list(dict.fromkeys(work))
+        batch_size = self._table_batch_size()
+        batches = [unique_texts[i : i + batch_size] for i in range(0, len(unique_texts), batch_size)]
         result_by_text: dict[str, ChunkResult] = {}
+        t0 = time.monotonic()
+        input_tokens = 0
+        output_tokens = 0
 
-        def _translate_text(text: str) -> tuple[str, ChunkResult]:
-            _extra = getattr(getattr(self.provider, "profile", None), "extra_body", None)
-            _sh = source_hash_for(
-                text,
-                self.prompt_version,
-                self.glossary_version,
-                model=self.model_name,
-                target_language=self.langs.target,
-                extra_body=_extra,
-            )
-            cell_chunk = Chunk(
-                chunk_id=f"cell_{element_id}_{_sh[:16]}",
-                document_id=self.document_id,
-                source_text=text,
-                element_ids=[element_id],
-                page_start=page_number or 1,
-                page_end=page_number or 1,
-                kind="other",
-                token_count=1,
-            )
-            return text, self.translate_chunk(cell_chunk)
+        logger.info(
+            "translate_table_start",
+            extra={
+                "stage": current_stage(),
+                "element_id": element_id,
+                "total_cells": total_cells,
+                "skipped_cells": skipped_cells,
+                "translatable_cells": len(work),
+                "unique_cells": len(unique_texts),
+                "batches": len(batches),
+                "batch_size": batch_size,
+            },
+        )
 
-        concurrency = self._effective_concurrency()
-        if concurrency <= 1 or len(unique_texts) <= 1:
-            for text in unique_texts:
-                k, r = _translate_text(text)
-                result_by_text[k] = r
-        else:
-            with ThreadPoolExecutor(max_workers=concurrency) as ex:
-                futures = {ex.submit(_translate_text, text): text for text in unique_texts}
-                for fut in as_completed(futures):
-                    k, r = fut.result()
-                    result_by_text[k] = r
+        for batch in batches:
+            batch_t0 = time.monotonic()
+            batch_results: dict[str, ChunkResult] = {}
+            to_translate: list[str] = []
+            for text in batch:
+                cached = None
+                if self.cache is not None:
+                    ck = cache_key(
+                        source_text=text,
+                        prompt_version=self.prompt_version,
+                        glossary_version=self.glossary_version,
+                        model=self.model_name,
+                        prompt_hash="",
+                        target_language=self.langs.target,
+                        extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+                        temperature=self.settings.llm.temperature,
+                    )
+                    hit = self.cache.get(ck)
+                    if hit is not None and not contains_leakage(hit.translation):
+                        cached = hit.translation
+                if cached is not None:
+                    batch_results[text] = ChunkResult(
+                        chunk_id=f"cell_{element_id}_{self._cell_source_hash(text)[:16]}",
+                        status=TranslationStatus.TRANSLATED,
+                        translated_text=cached,
+                        from_cache=True,
+                        model=self.model_name,
+                    )
+                else:
+                    to_translate.append(text)
+
+            if to_translate:
+                fetched = self._translate_cells_batch(to_translate, element_id=element_id, page_number=page_number)
+                # store successful fresh translations in cache
+                for text, res in fetched.items():
+                    if self.cache is not None and res.translated_text and res.status != TranslationStatus.FAILED:
+                        ck = cache_key(
+                            source_text=text,
+                            prompt_version=self.prompt_version,
+                            glossary_version=self.glossary_version,
+                            model=self.model_name,
+                            prompt_hash="",
+                            target_language=self.langs.target,
+                            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+                            temperature=self.settings.llm.temperature,
+                        )
+                        self.cache.put(
+                            CacheEntry(
+                                key=ck,
+                                translation=res.translated_text,
+                                model=res.model or "",
+                                provider=self.provider.name,
+                                prompt_version=self.prompt_version,
+                                glossary_version=self.glossary_version,
+                                input_tokens=res.input_tokens,
+                                output_tokens=res.output_tokens,
+                                cost_usd=res.cost_usd,
+                            )
+                        )
+                batch_results.update(fetched)
+
+            for text, res in batch_results.items():
+                result_by_text[text] = res
+                input_tokens += res.input_tokens
+                output_tokens += res.output_tokens
+            logger.info(
+                "translate_table_batch_done",
+                extra={
+                    "stage": current_stage(),
+                    "element_id": element_id,
+                    "batch_cells": len(batch),
+                    "llm_cells": len(to_translate),
+                    "cached_cells": len(batch) - len(to_translate),
+                    "duration_seconds": round(time.monotonic() - batch_t0, 3),
+                    "batch_input_tokens": sum(r.input_tokens for r in batch_results.values()),
+                    "batch_output_tokens": sum(r.output_tokens for r in batch_results.values()),
+                },
+            )
+            # progress: mark the actual cell instances covered by this batch as done
+            if on_cell_done is not None:
+                done_now = sum(1 for t in work if t in batch_results)
+                if done_now:
+                    on_cell_done(done_now)
+
+        logger.info(
+            "translate_table_done",
+            extra={
+                "stage": current_stage(),
+                "element_id": element_id,
+                "total_cells": total_cells,
+                "skipped_cells": skipped_cells,
+                "unique_cells": len(unique_texts),
+                "batches": len(batches),
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "duration_seconds": round(time.monotonic() - t0, 3),
+            },
+        )
 
         new_rows = []
         cells_translated = 0
@@ -1025,21 +1377,50 @@ class TranslationEngine:
                 if not cell.text.strip() or _is_non_translatable_cell(cell.text):
                     new_cells.append(cell.model_copy())
                     continue
-                res = result_by_text[cell.text]
-                if res.status == TranslationStatus.FAILED and not res.translated_text:
-                    translated = cell.text  # provider hard-failure -> keep original cell content
+                res = result_by_text.get(cell.text)
+                if res is None or (res.status == TranslationStatus.FAILED and not res.translated_text):
+                    translated = cell.text  # hard-failure -> keep original cell content
                 else:
                     translated = res.translated_text or cell.text
                 new_cells.append(cell.model_copy(update={"text": translated}))
                 cells_translated += 1
-                # Validation failure is a warning; no LLM review triggered
             new_rows.append(row.model_copy(update={"cells": new_cells}))
         return table.model_copy(update={"rows": new_rows}), cells_translated
 
 
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+_URL_RE = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_HEX_RE = re.compile(r"^[0-9a-fA-F]{16,}$")
+
+
 def _is_non_translatable_cell(text: str) -> bool:
+    """True for cells that must not be sent to the LLM (kept verbatim).
+
+    Skips empty, numeric-only, emails, URLs, and identifier/code-like values.
+    Conservative: legitimate short labels like "Contact"/"Name"/"Status" (plain
+    words, no digits/code separators) are NOT skipped.
+    """
     t = text.strip()
     if not t:
         return True
+    # URLs / emails
+    if _URL_RE.match(t):
+        return True
+    if _EMAIL_RE.fullmatch(t):
+        return True
     # pure number / symbol / unit-ish cells
-    return bool(all(ch.isdigit() or ch in ".,%-+°/ " for ch in t))
+    if all(ch.isdigit() or ch in ".,%-+°/ $€£¥()[]" for ch in t):
+        return True
+    # identifier / code-like tokens (no spaces): UUIDs, long hex, or mixed
+    # letter+digit tokens with code separators (ABC_123, order-9921, v1.2.3).
+    # Plain words like "Contact" have no digits and are translated.
+    if " " not in t and len(t) <= 64:
+        if _UUID_RE.fullmatch(t) or _HEX_RE.fullmatch(t):
+            return True
+        has_digit = any(ch.isdigit() for ch in t)
+        has_letter = any(ch.isalpha() for ch in t)
+        has_sep = any(ch in "_-./#:\\" for ch in t)
+        if has_digit and has_letter and (has_sep or re.fullmatch(r"[A-Za-z]*\d[\w.\-/#]*", t)):
+            return True
+    return False

@@ -169,9 +169,16 @@ def translate_for_pdf(
             with Stage("translate_tables", document_id=doc_id, tables=len(table_elements)) as table_stage:
                 tables_out = []
                 cells_done = 0
+
+                def _on_cells(n: int) -> None:
+                    nonlocal cells_done
+                    cells_done += n
+                    table_stage.items = cells_done
+                    _progress(len(chunks) + cells_done, progress_state["skipped"], None)
+
                 for el in table_elements:
                     translated_table, n_cells = engine.translate_table(
-                        el.table, element_id=el.id, page_number=el.page_number
+                        el.table, element_id=el.id, page_number=el.page_number, on_cell_done=_on_cells
                     )
                     tables_out.append(
                         {
@@ -184,9 +191,6 @@ def translate_for_pdf(
                     )
                     report.tables_translated += 1
                     report.table_cells_translated += n_cells
-                    cells_done += n_cells
-                    table_stage.items = cells_done
-                    _progress(len(chunks) + cells_done, progress_state["skipped"], None)
                 (output_dir / TRANSLATED_TABLES_FILENAME).write_text(
                     json.dumps(tables_out, ensure_ascii=False, indent=2), encoding="utf-8"
                 )

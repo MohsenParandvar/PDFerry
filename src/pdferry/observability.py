@@ -125,13 +125,16 @@ class Stage:
         logger.info("stage_started", extra={"stage": self.name, **self.meta})
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> bool:  # type: ignore[no-untyped-def]
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
         with _lock:
             if _stage_stack and _stage_stack[-1][0] == self.name:
                 _stage_stack.pop()
+
         items = self.items
         if items is None:
             items = getattr(self, "_extra_items", 0)
+
         extra: dict[str, Any] = {
             "stage": self.name,
             "duration_seconds": round(time.monotonic() - self._t0, 3),
@@ -140,5 +143,19 @@ class Stage:
             **self.meta,
         }
         extra.update(self._stats)
+
+        if exc is not None:
+            extra["error_type"] = exc_type.__name__
+            extra["error"] = str(exc)
+
         logger.info("stage_completed", extra=extra)
+
+        if exc is not None:
+            logger.exception(
+                "stage_failed",
+                exc_info=(exc_type, exc, tb),
+                extra={"stage": self.name, **self.meta},
+            )
+
         return False
+

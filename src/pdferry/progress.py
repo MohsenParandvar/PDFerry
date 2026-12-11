@@ -39,6 +39,10 @@ class Progress:
         self._lock = threading.RLock()
         self._stop: threading.Event | None = None
         self.warned = False
+        # Smoothed throughput (EMA) for stable ETA; avoids instantaneous jumps.
+        self._ema_rate: float | None = None  # items/sec
+        self._last_t = time.monotonic()
+        self._last_done = 0
 
     def _line(self) -> str:
         elapsed = time.monotonic() - self.started
@@ -49,8 +53,13 @@ class Progress:
             text += f" {self.done}/{self.total} ({100 * self.done // self.total}%)"
         text += f"  {fmt_time(elapsed)}"
         fresh = self.done - self.skipped
-        if self.total and fresh > 0 and self.done < self.total:
-            text += f", ~{fmt_time(elapsed / fresh * (self.total - self.done))} left"
+        remaining = self.total - self.done
+        if self.total and fresh > 0 and remaining > 0:
+            # Smoothed throughput (EMA) with overall-average fallback for stability.
+            avg_rate = fresh / elapsed if elapsed > 0 else 0.0
+            rate = self._ema_rate if self._ema_rate and self._ema_rate > 0 else avg_rate
+            if rate and rate > 0:
+                text += f", ~{fmt_time(remaining / rate)} left"
         return text
 
     def _draw(self) -> None:
@@ -68,6 +77,9 @@ class Progress:
         self.step += 1
         self.title, self.done, self.total, self.skipped = title, 0, 0, 0
         self.started = time.monotonic()
+        self._ema_rate = None
+        self._last_t = time.monotonic()
+        self._last_done = 0
         if self.live:
             self._stop = threading.Event()
             threading.Thread(target=self._tick, args=(self._stop,), daemon=True).start()
@@ -77,6 +89,18 @@ class Progress:
 
     def update(self, done: int, total: int, *, skipped: int = 0) -> None:
         with self._lock:
+            now = time.monotonic()
+            dt = now - self._last_t
+            delta = done - self._last_done
+            if dt > 0 and delta > 0:
+                inst = delta / dt
+                # EMA (alpha=0.3) smooths bursty/jumpy updates for a stable ETA.
+                self._ema_rate = inst if self._ema_rate is None else (0.3 * inst + 0.7 * self._ema_rate)
+                self._last_t = now
+                self._last_done = done
+            elif self._last_done == 0 and done > 0:
+                self._last_t = now
+                self._last_done = done
             self.done, self.total, self.skipped = done, total, skipped
             if self.live:
                 self._draw()
