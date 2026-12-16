@@ -613,7 +613,9 @@ def render_html_document(
         # chunk translation onto every element would corrupt captions and refs
         if len(ids) != 1:
             continue
-        translated_by_element[str(ids[0])] = t
+        el_id = str(ids[0])
+        prev = translated_by_element.get(el_id)
+        translated_by_element[el_id] = f"{prev} {t}" if prev else t
 
     caption_el_by_for: dict[str, str] = {}
     for e in elements:
@@ -1169,7 +1171,7 @@ def reconstruct_document(
                 report.page_count = len(pdf_doc)
         except Exception:
             try:
-                import fitz
+                import pymupdf as fitz
 
                 with fitz.open(str(output_path)) as pdf_doc:
                     report.page_count = len(pdf_doc)

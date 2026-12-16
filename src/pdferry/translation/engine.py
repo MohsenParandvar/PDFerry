@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -20,8 +21,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-logger = logging.getLogger("pdferry.translation")
-
 from pydantic import BaseModel, Field
 
 from ..chunking import Chunk
@@ -30,6 +29,7 @@ from ..models import Table
 from ..observability import current_stage, llm_context
 from ..prescan import Glossary
 from ..storage import SQLiteTranslationStore, StoredTranslation, TranslationStatus
+from ..prescan.donottranslate import EMAIL_RE, URL_RE
 from ..validation.base import ValidationIssue
 from ..validation.leakage import contains_leakage
 from ..validation.llm_reviewer import LLMReviewer
@@ -46,6 +46,8 @@ from .cache import CacheEntry, ResponseCache, cache_key
 from .prompt_builder import build_refine_request, build_translation_request
 from .providers.base import TranslationProvider
 from .providers.chat import TranslationProviderError
+
+logger = logging.getLogger("pdferry.translation")
 
 TABLE_PLACEHOLDER_KIND = "TABLE"
 
@@ -69,6 +71,7 @@ def source_hash_for(
     model: str | None = None,
     target_language: str | None = None,
     extra_body: dict | None = None,
+    glossary_terms: dict[str, str] | None = None,
 ) -> str:
     """roadmap source_hash = hash(source text + prompt version + glossary version + model/target/extra)."""
     h = hashlib.sha256()
@@ -83,6 +86,11 @@ def source_hash_for(
     h.update((target_language or "").encode("utf-8"))
     h.update(b"\x00")
     h.update(json.dumps(extra_body or {}, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    # Only the terms used by this text: editing one term re-translates only the
+    # chunks that contain it. Empty subsets keep the hash of earlier releases.
+    if glossary_terms:
+        h.update(b"\x00")
+        h.update(json.dumps(glossary_terms, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     return h.hexdigest()
 
 
@@ -203,11 +211,14 @@ class TranslationEngine:
         # Hard upper bound per LLM call. httpx read-timeout can be defeated when a
         # server drips bytes slowly; this guarantees we never hang forever.
         t = float(getattr(self.settings.llm, "timeout_seconds", 120.0) or 120.0)
-        return max(30.0, min(t, 300.0))
+        # Must cover every transport retry plus backoff. A shorter limit abandons a
+        # request that keeps running (and billing) in the background.
+        n = max(1, int(self.settings.llm.max_retries))
+        return max(30.0, t * n + 30.0 * (n - 1))
 
     def _run_with_wall_timeout(self, fn, *, timeout: float):
         ex = ThreadPoolExecutor(max_workers=1)
-        fut = ex.submit(fn)
+        fut = ex.submit(contextvars.copy_context().run, fn)
         try:
             return fut.result(timeout=timeout)
         except TimeoutError as exc:
@@ -239,7 +250,11 @@ class TranslationEngine:
         self.store = store
         self.document_id = document_id
         self.glossary = glossary
-        self.cache = cache or ResponseCache()
+        # `is not None`: an empty ResponseCache has len 0 and is therefore falsy
+        self.cache = cache if cache is not None else ResponseCache()
+        self.table_input_tokens = 0
+        self.table_output_tokens = 0
+        self.table_cost_usd = 0.0
         self.memory = memory  # TranslationMemory removed; use ResponseCache instead
         self.escalation_provider = escalation_provider
         self.reviewer = reviewer
@@ -250,6 +265,44 @@ class TranslationEngine:
         self.limiter = RateLimiter(settings.llm.rate_limit_rps)
         self.session_chunk_results: dict[str, ChunkResult] = {}
         # Table cell-by-cell validation removed; no separate tracking\n
+    # ---- glossary / cache helpers ----
+    def _glossary_subset(self, text: str) -> dict[str, str]:
+        """Terms present in `text`; do-not-translate terms map to themselves."""
+        if not self.glossary:
+            return {}
+        return {
+            t.source: (t.source if t.do_not_translate else t.target)
+            for t in self.glossary.matching(text)
+            if t.do_not_translate or t.target
+        }
+
+    def _source_hash(self, text: str) -> str:
+        return source_hash_for(
+            text,
+            self.prompt_version,
+            self.glossary_version,
+            model=self.model_name,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+            glossary_terms=self._glossary_subset(text),
+        )
+
+    def _cache_key(self, text: str, prompt_hash: str = "") -> str:
+        subset = self._glossary_subset(text)
+        version = self.glossary_version
+        if subset:
+            version = f"{version}:{json.dumps(subset, ensure_ascii=False, sort_keys=True)}"
+        return cache_key(
+            source_text=text,
+            prompt_version=self.prompt_version,
+            glossary_version=version,
+            model=self.model_name,
+            prompt_hash=prompt_hash,
+            target_language=self.langs.target,
+            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
+            temperature=self.settings.llm.temperature,
+        )
+
     # ---- single chunk ----
     def translate_chunk(
         self,
@@ -263,14 +316,7 @@ class TranslationEngine:
     ) -> ChunkResult:
         cid = chunk.chunk_id
         source_text = chunk.source_text
-        shash = shash or source_hash_for(
-            source_text,
-            self.prompt_version,
-            self.glossary_version,
-            model=self.model_name,
-            target_language=self.langs.target,
-            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-        )
+        shash = shash or self._source_hash(source_text)
         logger.debug(
             "chunk_start",
             extra={
@@ -290,28 +336,20 @@ class TranslationEngine:
         checks = list(self.settings.validation.checks)
         max_val_retries = max(0, int(self.settings.validation.max_retries)) if validation_on else 0
 
+        # Nothing but placeholders / numbers / URLs: no reason to call the model.
+        bare = EMAIL_RE.sub("", URL_RE.sub("", _PLACEHOLDER_TOKEN_RE.sub("", source_text)))
+        if not any(ch.isalpha() for ch in bare):
+            return _simple_result(cid, TranslationStatus.TRANSLATED, source_text)
+
         # glossary injection: only terms present in chunk
-        glossary_subset = {
-            t.source: t.target
-            for t in (self.glossary.matching(source_text) if self.glossary else [])
-            if t.target
-        }
+        glossary_subset = self._glossary_subset(source_text)
 
         vcontext = self._validation_context(chunk)
 
         # ---------- ResponseCache exact match ----------
         # Check if this exact chunk+settings was already translated.
         # Cached text that contains leaked pipeline content is never served.
-        cache_key_val = cache_key(
-            source_text=source_text,
-            prompt_version=self.prompt_version,
-            glossary_version=self.glossary_version,
-            model=self.model_name,
-            prompt_hash="",
-            target_language=self.langs.target,
-            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-            temperature=self.settings.llm.temperature,
-        )
+        cache_key_val = self._cache_key(source_text)
         if self.cache is not None:
             cache_hit = self.cache.get(cache_key_val)
             if cache_hit is not None and not contains_leakage(cache_hit.translation):
@@ -348,17 +386,7 @@ class TranslationEngine:
         prompt_hash = hashlib.sha256(
             ((style_guide or "") + "\x00" + (context_previous or "")).encode("utf-8")
         ).hexdigest()
-        key = cache_key(
-            source_text=source_text,
-            prompt_version=self.prompt_version,
-            glossary_version=self.glossary_version,
-            model=self.model_name,
-            prompt_hash=prompt_hash,
-            target_language=self.langs.target,
-            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-            temperature=self.settings.llm.temperature,
-            # two-pass refinement removed; single pass only
-        )
+        key = self._cache_key(source_text, prompt_hash)
         if self.cache is not None:
             hit = self.cache.get(key)
             if hit is not None and not contains_leakage(hit.translation):
@@ -446,6 +474,12 @@ class TranslationEngine:
                     response_retry_count += 1
                     retry_feedback = _RESPONSE_RETRY_FEEDBACK
                     continue
+                if resp is not None:
+                    # Keep the earlier (paid for) translation as needs_review; move it
+                    # to the end so it is the latest stored version.
+                    last_good = max(i for i, a in enumerate(attempts) if a.translation is not None)
+                    attempts.append(attempts.pop(last_good))
+                    break
                 return ChunkResult(
                     chunk_id=cid,
                     status=TranslationStatus.FAILED,
@@ -705,14 +739,7 @@ class TranslationEngine:
         provider = provider or self.provider
         cid = chunk.chunk_id
         source_text = chunk.source_text
-        shash = shash or source_hash_for(
-            source_text,
-            self.prompt_version,
-            self.glossary_version,
-            model=self.model_name,
-            target_language=self.langs.target,
-            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-        )
+        shash = shash or self._source_hash(source_text)
         glossary_subset = glossary_subset or {}
 
         request = build_translation_request(
@@ -833,22 +860,23 @@ class TranslationEngine:
         # filter out finished (resume)
         todo: list[Chunk] = []
         for chunk in chunks:
-            shash = source_hash_for(
-                chunk.source_text,
-                self.prompt_version,
-                self.glossary_version,
-                model=self.model_name,
-                target_language=self.langs.target,
-                extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-            )
+            shash = self._source_hash(chunk.source_text)
             source_hashes[chunk.chunk_id] = shash
             if self.store.is_finished(
-                chunk.chunk_id, self.document_id, shash, self.prompt_version, self.glossary_version
+                chunk.chunk_id,
+                self.document_id,
+                shash,
+                self.prompt_version,
+                self.glossary_version,
+                include_needs_review=True,  # `pdferry retry` re-translates these on request
             ):
                 report.chunks_resumed_skipped += 1
                 existing = self.store.latest(chunk.chunk_id, self.document_id)
                 if existing:
                     results.append(existing)
+                    flagged = existing.status == TranslationStatus.NEEDS_REVIEW
+                    if flagged:
+                        report.needs_review += 1
                     session_results[chunk.chunk_id] = ChunkResult(
                         chunk_id=chunk.chunk_id,
                         status=existing.status,
@@ -858,6 +886,11 @@ class TranslationEngine:
                             TranslationStatus.VALIDATED,
                             TranslationStatus.APPROVED,
                             TranslationStatus.TRANSLATED,
+                        ),
+                        validation_issues=(
+                            [ValidationIssue(check="previous_run", message=existing.error or "needs review")]
+                            if flagged
+                            else []
                         ),
                     )
                 continue
@@ -928,14 +961,7 @@ class TranslationEngine:
         report: TranslationReport,
         shash: str | None = None,
     ) -> None:
-        shash = shash or source_hash_for(
-            chunk.source_text,
-            self.prompt_version,
-            self.glossary_version,
-            model=self.model_name,
-            target_language=self.langs.target,
-            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-        )
+        shash = shash or self._source_hash(chunk.source_text)
         logger.debug(
             "chunk_done",
             extra={
@@ -1036,15 +1062,7 @@ class TranslationEngine:
         return max(1, int(getattr(self.settings.chunking, "batch_table_cells", 3) or 1))
 
     def _cell_source_hash(self, text: str) -> str:
-        extra = getattr(getattr(self.provider, "profile", None), "extra_body", None)
-        return source_hash_for(
-            text,
-            self.prompt_version,
-            self.glossary_version,
-            model=self.model_name,
-            target_language=self.langs.target,
-            extra_body=extra,
-        )
+        return self._source_hash(text)
 
     def _make_cell_chunk(self, text: str, *, element_id: str, page_number: int | None) -> Chunk:
         sh = self._cell_source_hash(text)
@@ -1060,7 +1078,9 @@ class TranslationEngine:
         )
 
     def _translate_single_cell(self, text: str, *, element_id: str, page_number: int | None) -> ChunkResult:
-        return self.translate_chunk(self._make_cell_chunk(text, element_id=element_id, page_number=page_number))
+        res = self.translate_chunk(self._make_cell_chunk(text, element_id=element_id, page_number=page_number))
+        self._count_table_usage(res.input_tokens, res.output_tokens)
+        return res
 
     def _parse_batch_translations(self, content: str, keys: list[str]) -> dict[str, str]:
         """Parse a batch response into key->translation.
@@ -1140,6 +1160,13 @@ class TranslationEngine:
             "Translate each cell value independently. Preserve numbers, symbols, emails, URLs, codes, "
             "and placeholders exactly. Keep meaning faithful. No markdown, no extra keys, no commentary."
         )
+        terms: dict[str, str] = {}
+        for t in texts:
+            terms.update(self._glossary_subset(t))
+        if terms:
+            system += "\nGlossary (use these exact translations):\n" + "\n".join(
+                f"- {k} -> {v}" for k, v in sorted(terms.items())
+            )
         user = json.dumps(payload, ensure_ascii=False)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
@@ -1156,11 +1183,14 @@ class TranslationEngine:
                     lambda: chat.complete(
                         messages,
                         temperature=self.settings.llm.temperature,
-                        json_mode=self.settings.llm.json_mode,
+                        json_mode=getattr(self.provider, "json_mode", self.settings.llm.json_mode),
                     ),
                     timeout=self._wall_clock_timeout(),
                 )
                 latency = time.monotonic() - t0
+                self._count_table_usage(res.input_tokens, res.output_tokens)  # billed even if unusable
+                if res.truncated:
+                    raise ValueError("batch response was cut off at the output limit")
                 parsed = self._parse_batch_translations(res.content, keys)
             except Exception as exc:
                 logger.info(
@@ -1227,6 +1257,15 @@ class TranslationEngine:
             results[text] = self._translate_single_cell(text, element_id=element_id, page_number=page_number)
         return results
 
+    def _count_table_usage(self, input_tokens: int, output_tokens: int) -> None:
+        profile = getattr(self.provider, "profile", None)
+        self.table_input_tokens += input_tokens or 0
+        self.table_output_tokens += output_tokens or 0
+        self.table_cost_usd += (
+            (input_tokens or 0) * (getattr(profile, "input_price_per_1m", 0.0) or 0.0)
+            + (output_tokens or 0) * (getattr(profile, "output_price_per_1m", 0.0) or 0.0)
+        ) / 1_000_000
+
     def translate_table(
         self, table: Table, *, element_id: str, page_number: int | None = None, on_cell_done=None
     ) -> tuple[Table, int]:
@@ -1277,16 +1316,7 @@ class TranslationEngine:
             for text in batch:
                 cached = None
                 if self.cache is not None:
-                    ck = cache_key(
-                        source_text=text,
-                        prompt_version=self.prompt_version,
-                        glossary_version=self.glossary_version,
-                        model=self.model_name,
-                        prompt_hash="",
-                        target_language=self.langs.target,
-                        extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-                        temperature=self.settings.llm.temperature,
-                    )
+                    ck = self._cache_key(text)
                     hit = self.cache.get(ck)
                     if hit is not None and not contains_leakage(hit.translation):
                         cached = hit.translation
@@ -1305,17 +1335,9 @@ class TranslationEngine:
                 fetched = self._translate_cells_batch(to_translate, element_id=element_id, page_number=page_number)
                 # store successful fresh translations in cache
                 for text, res in fetched.items():
-                    if self.cache is not None and res.translated_text and res.status != TranslationStatus.FAILED:
-                        ck = cache_key(
-                            source_text=text,
-                            prompt_version=self.prompt_version,
-                            glossary_version=self.glossary_version,
-                            model=self.model_name,
-                            prompt_hash="",
-                            target_language=self.langs.target,
-                            extra_body=getattr(getattr(self.provider, "profile", None), "extra_body", None),
-                            temperature=self.settings.llm.temperature,
-                        )
+                    ok = res.validation_passed and res.status != TranslationStatus.FAILED
+                    if self.cache is not None and res.translated_text and ok and not res.from_cache:
+                        ck = self._cache_key(text)
                         self.cache.put(
                             CacheEntry(
                                 key=ck,
@@ -1388,6 +1410,7 @@ class TranslationEngine:
         return table.model_copy(update={"rows": new_rows}), cells_translated
 
 
+_PLACEHOLDER_TOKEN_RE = re.compile(r"\[\[(?:TABLE|FORMULA|CODE|FIGURE)_\d+\]\]")
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 _URL_RE = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

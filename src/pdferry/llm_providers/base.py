@@ -63,6 +63,7 @@ class ChatResult:
     input_tokens: int = 0
     output_tokens: int = 0
     raw: dict = field(default_factory=dict)
+    truncated: bool = False  # output stopped at the token limit
 
 
 class _RetryableStatus(Exception):

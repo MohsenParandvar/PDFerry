@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 import pytest
 from typer.testing import CliRunner
 
@@ -169,3 +169,13 @@ def test_review_approve_no_selectors_does_not_approve_non_flagged(seeded) -> Non
     assert r.exit_code == 0, r.output
     appr = json.loads(r.stdout)
     assert appr["n_approved"] == 0
+
+
+def test_review_import_updates_build_input(seeded, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    built = seeded["out"] / "translated_chunks.json"
+    built.write_text(json.dumps([{"chunk_id": "c1", "translated_text": "ترجمه ناقص"}]), encoding="utf-8")
+    fixes = tmp_path / "fixes.json"
+    fixes.write_text(json.dumps([{"chunk_id": "c1", "correction": "کتابخانه باز است."}]), encoding="utf-8")
+    r = runner.invoke(app, ["review", "import", str(seeded["pdf"]), str(fixes), "--json"])
+    assert r.exit_code == 0, r.output
+    assert json.loads(built.read_text(encoding="utf-8"))[0]["translated_text"] == "کتابخانه باز است."

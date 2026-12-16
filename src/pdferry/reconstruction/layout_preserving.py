@@ -600,21 +600,24 @@ def _renderable_translated_mapping(
     """element_id -> translated text; returns (single_element_map, ambiguous_chunks)."""
     mapping: dict[str, str] = {}
     ambiguous: list[dict] = []
+    incomplete: set[str] = set()  # split paragraphs with a missing part keep their source
     for chunk in translated_chunks:
         text = (chunk.get("translated_text") or "").strip()
-        if not text or detect_leakage(text):
+        if not text or detect_leakage(text) or chunk.get("status") == "failed":
             # leaked pipeline text is never mapped onto source elements
-            continue
-        if chunk.get("status") == "failed":
+            incomplete.update(str(x) for x in chunk.get("element_ids", []))
             continue
         ids = [str(x) for x in chunk.get("element_ids", []) if str(x)]
         relevant = [i for i in ids if i in renderable_ids]
         if not relevant:
             continue
         if (len(ids) == 1 and relevant) or (len(relevant) == 1 and len(ids) == 1):
-            mapping[relevant[0]] = text
+            prev = mapping.get(relevant[0])
+            mapping[relevant[0]] = f"{prev} {text}" if prev else text
         else:
             ambiguous.append(chunk)
+    for el_id in incomplete:
+        mapping.pop(el_id, None)
     return mapping, ambiguous
 
 

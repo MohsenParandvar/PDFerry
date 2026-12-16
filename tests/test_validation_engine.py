@@ -225,7 +225,7 @@ def test_per_document_validation_report_from_translate(tmp_path: Path, monkeypat
     """translate_for_pdf writes validation_report.json per chunk + document."""
     import json
 
-    import fitz
+    import pymupdf as fitz
 
     from pdferry import translation_apply as ta
     from pdferry import validation_apply as va

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 
 from pdferry.config import load_settings
 from pdferry.extraction.router import extract_document

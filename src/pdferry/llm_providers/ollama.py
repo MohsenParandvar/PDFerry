@@ -114,6 +114,7 @@ class OllamaChatClient(ChatClient):
             input_tokens=int(data.get("prompt_eval_count", 0) or 0),
             output_tokens=int(data.get("eval_count", 0) or 0),
             raw=data,
+            truncated=data.get("done_reason") == "length",
         )
 
     def complete_stream(

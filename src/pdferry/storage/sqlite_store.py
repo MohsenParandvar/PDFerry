@@ -187,12 +187,19 @@ class SQLiteTranslationStore:
         source_hash: str,
         prompt_version: str,
         glossary_version: str | None,
+        *,
+        include_needs_review: bool = False,
     ) -> bool:
         """Resume check: finished AND same source_hash + prompt + glossary version."""
         latest = self.latest(chunk_id, document_id)
         if latest is None:
             return False
-        if latest.status not in FINISHED_STATUSES:
+        reviewable = (
+            include_needs_review
+            and latest.status == TranslationStatus.NEEDS_REVIEW
+            and bool(latest.translated_text)
+        )
+        if latest.status not in FINISHED_STATUSES and not reviewable:
             return False
         if latest.source_hash != source_hash:
             return False

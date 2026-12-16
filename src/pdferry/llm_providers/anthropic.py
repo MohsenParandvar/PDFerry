@@ -19,7 +19,7 @@ from .base import (
 )
 
 ANTHROPIC_VERSION = "2023-06-01"
-DEFAULT_MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 8192  # Persian output is token-heavy
 
 
 class AnthropicChatClient(ChatClient):
@@ -118,6 +118,7 @@ class AnthropicChatClient(ChatClient):
             input_tokens=int(usage.get("input_tokens", 0) or 0),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
             raw=data,
+            truncated=data.get("stop_reason") == "max_tokens",
         )
 
     def complete_stream(

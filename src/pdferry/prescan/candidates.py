@@ -7,6 +7,7 @@ proposed target-language translation; human review is the approval gate.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 
@@ -148,8 +149,6 @@ def _unwrap_candidate_items(content: str) -> list:
     from ..llm import parse_json_object
 
     obj = parse_json_object(content)
-    if not obj:
-        return []
     for key in ("terms", "candidates", "items", "glossary", "data", "result"):
         value = obj.get(key)
         if isinstance(value, list):
@@ -159,7 +158,16 @@ def _unwrap_candidate_items(content: str) -> list:
         only = next(iter(obj.values()))
         if isinstance(only, list):
             return only
-    return []
+    # cut-off list: salvage the complete items instead of discarding all of them
+    items = []
+    for match in re.finditer(r"\{[^{}]*\}", content):
+        try:
+            item = json.loads(match.group(0))
+        except ValueError:
+            continue
+        if "source" in item:
+            items.append(item)
+    return items
 
 
 def llm_candidates(
@@ -175,7 +183,7 @@ def llm_candidates(
     elements = [el for el in document.all_elements if el.translatable and (el.text or "").strip()]
     snippets = [el.text.strip()[:500] for el in elements[:60]]
     excerpt = "\n".join(snippets)[:12000]
-    prompt = LLM_GLOSSARY_PROMPT.format(source=source_lang, target=target_lang, maxn=max_candidates)
+    prompt = LLM_GLOSSARY_PROMPT.format(source=source_lang, target=target_lang, maxn=min(max_candidates, 60))  # fits max_tokens
     with llm_context(operation="glossary_candidates"):
         result = chat.complete(
             [{"role": "system", "content": prompt}, {"role": "user", "content": excerpt}],
@@ -222,5 +230,8 @@ def merge_candidates(
             )
         else:
             merged[k] = t
-    ordered = sorted(merged.values(), key=lambda t: (-t.frequency, t.source.casefold()))
+    # terms with a proposed translation are what the LLM call paid for: keep them first
+    ordered = sorted(
+        merged.values(), key=lambda t: (not t.target, -t.frequency, t.source.casefold())
+    )
     return ordered[:max_candidates]

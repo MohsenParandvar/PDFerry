@@ -57,6 +57,21 @@ def _check_approval(settings: Settings, pdf: Path, out: Path, skip_glossary_appr
     _ = (settings, pdf, out, skip_glossary_approval)
 
 
+def _sync_translated_chunks(out: Path, store: SQLiteTranslationStore, doc_id: str) -> None:
+    """`build` reads translated_chunks.json, so copy the latest stored versions into it."""
+    path = out / "translated_chunks.json"
+    if not path.exists():
+        return
+    latest = store.latest_for_document(doc_id)
+    items = json.loads(path.read_text(encoding="utf-8"))
+    for item in items:
+        t = latest.get(item.get("chunk_id"))
+        if t:
+            item.update(translated_text=t.translated_text, status=t.status.value)
+            item["translation_version"] = t.version
+    path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _context(chunk: Chunk, settings: Settings, glossary: Glossary | None) -> dict:
     langs = settings.languages
     return context_for_chunk(
@@ -486,7 +501,7 @@ def retry_for_pdf(
         session: dict[str, ChunkResult] = {}
 
         def _prev_source(chunk: Chunk) -> str | None:
-            if chunk.preceding_context_chunk_id:
+            if settings.chunking.include_previous_context and chunk.preceding_context_chunk_id:
                 return prev_source_by_id.get(chunk.preceding_context_chunk_id)
             return None
 
@@ -503,6 +518,7 @@ def retry_for_pdf(
             )
             session[chunk.chunk_id] = res
             engine._checkpoint(chunk, res, results, report)
+        _sync_translated_chunks(out, store, doc_id)
 
     # rebuild per-document validation report (cheap checks; reuse fresh reviewer outputs)
     validation_report = build_validation_report(
@@ -754,6 +770,7 @@ def import_corrections(
                     "version": checked.version,
                 }
             )
+        _sync_translated_chunks(out, store, doc_id)
     finally:
         store.close()
 
@@ -835,6 +852,7 @@ def mark_approved(
                 continue
             store.mark(cid, doc_id, TranslationStatus.APPROVED, error=None)
             approved_ids.append(cid)
+        _sync_translated_chunks(out, store, doc_id)
     finally:
         store.close()
 

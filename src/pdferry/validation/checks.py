@@ -36,7 +36,7 @@ _PLACEHOLDER_KINDS = ("TABLE", "FORMULA", "CODE", "FIGURE")
 
 # list item: markdown bullet, numeric list, bullet char; English + Persian digits
 _LIST_ITEM_RE = re.compile(
-    r"^[ \t]*(?:[-*+•]\s+|(?:\d+|[۰-۹]+|[a-zA-Z])[.)\-]\s+|(?:\d+|[۰-۹]+)[.]\s+)",
+    r"^[ \t]*(?:[-*+•]\s+|(?:\d+|[۰-۹]+|[a-zA-Z])[.)\-]\s+|(?:الف|[ب-ی])[.)]\s+|(?:\d+|[۰-۹]+)[.]\s+)",
     re.MULTILINE,
 )
 
@@ -149,6 +149,9 @@ def _norm_number_token(tok: str) -> str:
 def extract_numbers(text: str) -> list[str]:
     """Numeric tokens in order; placeholders + URLs stripped; digits normalized."""
     cleaned = _strip_urls(_strip_placeholders(_norm_digits(text)))
+    # "10 percent", the Persian word for percent and an RTL-typed leading sign all mean 10%
+    cleaned = re.sub(r"(\d)\s*(?:درصد|percent\b|per cent\b)", r"\1%", cleaned)
+    cleaned = re.sub(r"(?<!\d)(?<!\d\s)%(\d+(?:[.,]\d+)*)", r"\1%", cleaned)
     return [_norm_number_token(m.group(0)) for m in _NUMBER_RE.finditer(cleaned)]
 
 
@@ -443,6 +446,16 @@ class StructureCheck(Validator):
         return ValidationResult(passed=not any(i.severity == "error" for i in issues), issues=issues)
 
 
+def _is_name_token(text: str) -> bool:
+    """A single acronym or CamelCase name (capital letter after the first character)."""
+    return len(text) <= 20 and not any(c.isspace() for c in text) and any(c.isupper() for c in text[1:])
+
+
+def _fold(text: str) -> str:
+    """Ignore case, Arabic/Persian yeh-kaf variants, ZWNJ and spacing."""
+    return re.sub(r"[\s\u200c]+", "", text.translate(str.maketrans("يك", "یک"))).casefold()
+
+
 class LanguageCheck(Validator):
     name = "language"
 
@@ -462,6 +475,8 @@ class LanguageCheck(Validator):
         if src_letters == 0 or out_letters == 0:
             return ValidationResult(passed=True)
         if source.strip().casefold() == translation.strip().casefold():
+            if _is_name_token(source.strip()):
+                return ValidationResult(passed=True)  # API, GPU, PDFerry stay as they are
             issues.append(
                 ValidationIssue(
                     check=self.name,
@@ -546,7 +561,7 @@ class GlossaryComplianceCheck(Validator):
                 continue
             if tgt_term in translation:
                 continue
-            if tgt_term.casefold() in translation_casefold:
+            if _fold(tgt_term) in _fold(translation):
                 continue
             issues.append(
                 ValidationIssue(

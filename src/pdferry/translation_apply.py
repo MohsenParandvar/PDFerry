@@ -191,6 +191,9 @@ def translate_for_pdf(
                     )
                     report.tables_translated += 1
                     report.table_cells_translated += n_cells
+                report.input_tokens += engine.table_input_tokens
+                report.output_tokens += engine.table_output_tokens
+                report.cost_usd += engine.table_cost_usd
                 (output_dir / TRANSLATED_TABLES_FILENAME).write_text(
                     json.dumps(tables_out, ensure_ascii=False, indent=2), encoding="utf-8"
                 )

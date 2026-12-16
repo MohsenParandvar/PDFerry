@@ -18,35 +18,29 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 logger = logging.getLogger("pdferry.llm")
 
 _lock = threading.Lock()
 _stage_stack: list[tuple[str, dict[str, int]]] = []
-_tls = threading.local()
+_fields: ContextVar[dict[str, Any] | None] = ContextVar("pdferry_llm_fields", default=None)
 
 
 def _context() -> dict[str, Any]:
-    """Thread-local request context (operation, chunk_id, attempt, ...)."""
-    try:
-        return _tls.fields  # type: ignore[no-any-return]
-    except AttributeError:
-        _tls.fields = {}
-        return _tls.fields  # type: ignore[no-any-return]
+    """Request context (operation, chunk_id, attempt, ...) of the current context."""
+    return _fields.get() or {}
 
 
 @contextmanager
 def llm_context(**fields: Any):  # type: ignore[no-untyped-def]
-    """Attach structured fields to every LLM request logged on this thread."""
-    ctx = _context()
-    saved = dict(ctx)
-    ctx.update({k: v for k, v in fields.items() if v is not None})
+    """Attach structured fields to every LLM request logged in this context."""
+    token = _fields.set({**_context(), **{k: v for k, v in fields.items() if v is not None}})
     try:
         yield
     finally:
-        ctx.clear()
-        ctx.update(saved)
+        _fields.reset(token)
 
 
 def current_stage() -> str | None:

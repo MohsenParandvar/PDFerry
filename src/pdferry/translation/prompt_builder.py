@@ -3,6 +3,8 @@ previous context, placeholder rules, JSON output. Versioned templates."""
 
 from __future__ import annotations
 
+import re
+
 from .prompts import load_template
 from .providers.base import TranslationRequest
 
@@ -20,6 +22,12 @@ def _glossary_block(subset: dict[str, str], target_language: str) -> str:
         "Glossary (USE these target translations consistently; only terms appearing in this chunk):\n"
         + "\n".join(lines)
     )
+
+
+def _compact_style(style_guide: str) -> str:
+    """The generated style_guide.md is repeated in every request; send only its key fields."""
+    fields = re.findall(r"^- \*\*(Register|Tone|Audience):\*\* (.+)$", style_guide, re.MULTILINE)
+    return "; ".join(f"{k.lower()}: {v.strip()}" for k, v in fields) if fields else style_guide
 
 
 def _context_block(context_previous: str | None, chapter_summary: str | None) -> str:
@@ -58,7 +66,7 @@ def build_translation_request(
             source_language=source_language,
             target_language=target_language,
             document_type=document_type,
-            style=(style_guide or style),
+            style=(_compact_style(style_guide) if style_guide else style),
             glossary_block=_glossary_block(glossary_subset, target_language),
         ).strip()
         # v2 templates already state the placeholder rules

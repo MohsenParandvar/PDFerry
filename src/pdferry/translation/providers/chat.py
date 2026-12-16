@@ -7,9 +7,7 @@ import time
 
 from ...config import ProviderProfile
 from ...llm import (
-    LLMAuthenticationError,
-    LLMConfigurationError,
-    LLMModelNotFoundError,
+    LLMMalformedResponseError,
     LLMUnavailable,
 )
 from ...llm_providers import ChatClient
@@ -50,13 +48,16 @@ class ChatTranslationProvider(TranslationProvider):
         try:
             result = self.chat.complete(messages, temperature=self.temperature, json_mode=self.json_mode)
         except LLMUnavailable as exc:
-            # Missing key/model or a bad profile cannot be fixed by retrying.
-            retryable = not isinstance(
-                exc, (LLMConfigurationError, LLMAuthenticationError, LLMModelNotFoundError)
-            )
+            # Transport errors were already retried with backoff inside the client, and
+            # config/auth/4xx errors cannot be fixed by resending the same request.
+            retryable = isinstance(exc, LLMMalformedResponseError)
             raise TranslationProviderError(f"provider call failed: {exc}", retryable=retryable) from exc
         latency = time.monotonic() - t0
 
+        if result.truncated:
+            raise TranslationProviderError(
+                "response cut off at the output token limit; lower chunking.max_tokens", retryable=False
+            )
         translation = parse_translation(result.content, request.chunk_id)
         in_price = self.profile.input_price_per_1m or 0.0
         out_price = self.profile.output_price_per_1m or 0.0
@@ -146,6 +147,11 @@ def parse_translation(content: str, chunk_id: str) -> str:
         raise TranslationProviderError("empty model response", retryable=True)
 
     obj = _try_parse_json_object(text)
+    # JSON that merely appears inside translated prose is content, not our envelope.
+    if obj and not text.startswith(("{", "```")) and not obj.keys() & {
+        "chunk_id", "translation", "translated_text"
+    }:
+        obj = {}
     if obj:
         translation = None
         for key in ("translation", "translated_text", "target", "text"):

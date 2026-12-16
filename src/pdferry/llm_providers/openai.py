@@ -155,6 +155,7 @@ class OpenAIChatClient(ChatClient):
         model = self.model
         saw_done = False
         saw_any = False
+        truncated = False
         try:
             with httpx.Client(timeout=timeout) as client, client.stream(
                 "POST", self._endpoint(), json=payload, headers=self._headers()
@@ -175,7 +176,9 @@ class OpenAIChatClient(ChatClient):
                         event = json.loads(raw)
                     except json.JSONDecodeError as exc:
                         # truncated/garbled line; let retry decide
-                        raise LLMUnavailable(f"{self.name}: truncated/invalid SSE JSON line") from exc
+                        raise LLMMalformedResponseError(
+                            f"{self.name}: truncated/invalid SSE JSON line"
+                        ) from exc
                     saw_any = True
                     if event.get("error"):
                         raise LLMUnavailable(f"{self.name}: provider error: {event['error']}")
@@ -185,6 +188,7 @@ class OpenAIChatClient(ChatClient):
                         usage = event["usage"] or usage
                     try:
                         delta = event["choices"][0].get("delta", {}) or {}
+                        truncated = truncated or event["choices"][0].get("finish_reason") == "length"
                     except (KeyError, IndexError, TypeError):
                         delta = {}
                     # ignore reasoning_content/thinking; only use content
@@ -205,6 +209,7 @@ class OpenAIChatClient(ChatClient):
             input_tokens=int((usage or {}).get("prompt_tokens", 0) or 0),
             output_tokens=int((usage or {}).get("completion_tokens", 0) or 0),
             raw={"stream": True, "saw_done": saw_done, "usage": usage},
+            truncated=truncated,
         )
 
     def _parse(self, data: dict) -> ChatResult:
@@ -223,6 +228,7 @@ class OpenAIChatClient(ChatClient):
             input_tokens=int(usage.get("prompt_tokens", 0) or 0),
             output_tokens=int(usage.get("completion_tokens", 0) or 0),
             raw=data,
+            truncated=data["choices"][0].get("finish_reason") == "length",
         )
 
     def complete_stream(

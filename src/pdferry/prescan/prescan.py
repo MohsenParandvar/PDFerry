@@ -48,6 +48,16 @@ class PrescanOutput(BaseModel):
     prescan_version: int = 1
 
 
+def _previous_llm_prescan(output_dir: Path, model: str, target: str) -> PrescanOutput | None:
+    try:
+        text = (output_dir / PRESCAN_FILENAME).read_text(encoding="utf-8")
+        prev = PrescanOutput.model_validate_json(text)
+    except (OSError, ValueError):
+        return None
+    same = prev.llm_model == model and prev.target_language == target
+    return prev if same and prev.summaries.llm_used and prev.style_guide.llm_used else None
+
+
 def run_prescan(
     document: Document,
     *,
@@ -93,7 +103,7 @@ def run_prescan(
     # ---- glossary candidates ----
     heuristic = heuristic_candidates(document, max_candidates=maxn)
     llm_terms: list = []
-    if chat is not None:
+    if chat is not None and existing_glossary is None:  # otherwise the result is unused
         try:
             llm_terms = llm_candidates(
                 document, chat, source_lang=langs.source, target_lang=langs.target, max_candidates=maxn
@@ -120,8 +130,15 @@ def run_prescan(
         )
 
     # ---- summaries + style ----
-    summaries = summarize(document, stats.chapters, chat, source_lang=langs.source, target_lang=langs.target)
-    sg = style_guide(document, chat, source_lang=langs.source, target_lang=langs.target)
+    previous = _previous_llm_prescan(output_dir, provider.model, langs.target) if chat else None
+    if previous:
+        summaries, sg = previous.summaries, previous.style_guide
+        notes.append("reused LLM summaries and style guide from the previous prescan.json")
+    else:
+        summaries = summarize(
+            document, stats.chapters, chat, source_lang=langs.source, target_lang=langs.target
+        )
+        sg = style_guide(document, chat, source_lang=langs.source, target_lang=langs.target)
     # Honest accounting: only real LLM work counts, not a connectivity probe.
     llm_used = bool(llm_terms or summaries.llm_used or sg.llm_used)
 
